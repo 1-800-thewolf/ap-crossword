@@ -2,6 +2,7 @@
 
 # Puzzles are re-downloadable with `get_crossword.bat stock` and aren't ours to redistribute
 library/
+library_disabled/
 
 # The untouched original apworld; the fork's source is in apworld/
 /crossword.apworld
@@ -13,3 +14,6 @@ rehearsal/
 tools/.venv/
 tools/settings.json
 __pycache__/
+
+# Clone of jm771/apworld_crossword for upstream pull requests
+upstream/
