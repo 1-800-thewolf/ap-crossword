@@ -8,6 +8,11 @@ Bulk sources are limited to sites whose robots.txt allows automated downloads:
   tnym New Yorker Mini (5x5 minis, archive back to 2024)
   grdq Guardian Quick (13x13 British-style, straight clues, numbered archive back to ~2000)
 Downloads are spaced out (POLITE_DELAY) and never repeated.
+
+Private sources are never bulk-stocked and never picked by "any". They fill only from
+puzzles downloaded one at a time with your own subscription (get_crossword.py nyt):
+  nyt  New York Times
+  nytm New York Times Mini
 """
 import datetime
 import json
@@ -28,8 +33,16 @@ SOURCES = {
     "tny": "New Yorker",
     "tnym": "New Yorker Mini",
     "grdq": "Guardian Quick",
+    "nyt": "New York Times",
+    "nytm": "New York Times Mini",
 }
+# Personal-subscription puzzles: kept out of bulk stocking and out of "any" picks
+PRIVATE_SOURCES = {"nyt", "nytm"}
+STOCK_SOURCES = [s for s in SOURCES if s not in PRIVATE_SOURCES]
+# Sources that only have minis, so a size filter doesn't need to say so too
+MINI_SOURCES = {"tnym", "nytm"}
 SIZES = {"mini": (0, 8), "daily": (9, 17), "big": (18, 99)}
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 BEQ_SITE = "https://brendanemmettquigley.com"
 # Dated xword-dl sources: walk back day by day until this date or a long run of missing days
@@ -77,6 +90,14 @@ def save_if_playable(data: bytes, path: Path) -> bool:
     return True
 
 
+def save_private(data: bytes, source: str, date: str) -> Path | None:
+    """Keep a subscription download (nyt, nytm) in the library. None if unplayable."""
+    path = LIBRARY / source / f"{source}-{date}.puz"
+    if path.exists():
+        return path
+    return path if save_if_playable(data, path) else None
+
+
 # ---------- bulk stocking ----------
 
 def _add_request_timeouts(seconds: int = 30):
@@ -96,6 +117,10 @@ def _add_request_timeouts(seconds: int = 30):
 
 def stock(source: str, count: int | None):
     """Download up to `count` new puzzles from `source` (None = everything available)."""
+    if source in PRIVATE_SOURCES:
+        print(f"Skipping {SOURCES[source]}: it isn't bulk-stocked. Download those one at a time"
+              f" with get_crossword.py {source} --date YYYY-MM-DD --keep")
+        return
     _add_request_timeouts()
     puzzles = {"beq": _stock_beq, "grdq": _stock_guardian_quick}.get(source, lambda: _stock_by_date(source))()
     print(f"Stocking {SOURCES[source]} ({'all' if count is None else count} new puzzles). Ctrl+C stops safely.")
@@ -217,12 +242,25 @@ def mark_played(path: Path):
     tmp.replace(PLAYED_FILE)   # atomic, so a generate running at the same time never sees half a file
 
 
-def pick_random(source: str | None = None, size: str | None = None) -> Path | None:
+def day_of(path: Path) -> str | None:
+    """Weekday from a dated file name like nyt-2024-05-01.puz, or None if undated."""
+    m = re.search(r"(\d{4}-\d{2}-\d{2})\.puz$", path.name)
+    try:
+        return DAYS[datetime.date.fromisoformat(m.group(1)).weekday()] if m else None
+    except ValueError:
+        return None
+
+
+def pick_random(source: str | None = None, size: str | None = None, day: str | None = None) -> Path | None:
+    """A specific day replaces the size filter, since the day already decides the size."""
     played = load_played()
+    if day or source in MINI_SOURCES:
+        size = None
     candidates = [p for p in all_puzzles()
                   if p.relative_to(LIBRARY).as_posix() not in played
-                  and (not source or p.parent.name == source)
-                  and (not size or size_of(p) == size)]
+                  and (p.parent.name == source if source else p.parent.name not in PRIVATE_SOURCES)
+                  and (not size or size_of(p) == size)
+                  and (not day or day_of(p) == day)]
     return random.choice(candidates) if candidates else None
 
 
@@ -231,6 +269,8 @@ def summary() -> str:
     parts = []
     for source, name in SOURCES.items():
         files = list((LIBRARY / source).glob("*.puz"))
+        if source in PRIVATE_SOURCES and not files:
+            continue
         fresh = sum(1 for p in files if p.relative_to(LIBRARY).as_posix() not in played)
         parts.append(f"{name}: {fresh} unplayed / {len(files)}")
     return "; ".join(parts)

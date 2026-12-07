@@ -26,7 +26,30 @@ def parse_grid_layout(data: bytes) -> dict:
         circles = [i for i, flags in enumerate(markup) if flags & 0x80]
 
     return {"width": width, "height": height, "layout": layout, "circles": circles,
+            "rebus": parse_rebus(data, strings_offset, grid_size),
             "title": title, "author": author}
+
+
+def parse_rebus(data: bytes, strings_offset: int, grid_size: int) -> dict[int, str]:
+    """
+    Squares holding more than one letter, as {square index: full answer, e.g. "HEART"}.
+
+    GRBS gives each square a byte: 0 for a normal square, else 1 + its key in RTBL, which
+    reads like " 0:HEART; 1:CLUB;". The solution grid and clue answers keep only the first
+    letter, so everything else (items, cross letters, older clients) works unchanged.
+    """
+    grbs = data.find(b'GRBS', strings_offset)
+    rtbl = data.find(b'RTBL', strings_offset)
+    if grbs == -1 or rtbl == -1:
+        return {}
+    length = int.from_bytes(data[rtbl + 4:rtbl + 6], 'little')
+    table = {}
+    for entry in data[rtbl + 8:rtbl + 8 + length].decode('latin-1').split(';'):
+        key, sep, value = entry.partition(':')
+        if sep and key.strip().isdigit() and value:
+            table[int(key)] = value.upper()
+    squares = data[grbs + 8:grbs + 8 + grid_size]
+    return {i: table[v - 1] for i, v in enumerate(squares) if v and v - 1 in table}
 
 
 def parse_puz(data: bytes) -> tuple[dict[ClueId, ClueInfo], list[tuple[str, list[tuple[ClueId, int]]]]]:

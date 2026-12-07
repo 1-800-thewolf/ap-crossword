@@ -50,7 +50,7 @@ Below the grid are three tabs: **Clues**, **Feed** and **Hints**.
   - **In your crossword:** clues that hold a hinted item, e.g. "37 Down → Alice's Hookshot · priority". Unlocked clues are listed first; tap one to jump to it.
   - **Your items elsewhere:** where your Clue Unlocks and Cross Letters are in other players' games.
 - On the grid, a **corner flag** marks the first square of every hinted clue (pink for priority hints), and the clue bar shows what the clue holds.
-- **Rebus squares** (several letters in one square): type only the first letter.
+- **Rebus squares** (several letters in one square): tap **Rebus** (or press Esc on a keyboard), type all the letters, then tap it again. Typing just the first letter also counts. Once solved, the square shows the full rebus.
 - On a computer, a physical keyboard works too: letters, Backspace, arrow keys, Tab for the next clue, Space to switch direction.
 
 ### Signal drops and closed tabs
@@ -77,8 +77,8 @@ Set up everything else the usual way. The crossword only adds a YAML.
    name: Philip
    game: Crossword
    Crossword:
-     puzzle_source: any      # any, usa (easier), grdq (British), tny (medium-hard), beq (harder), tnym (minis), or a subfolder
-     puzzle_size: daily      # mini, daily (15x15), big (Sunday-size), or any
+     puzzle_source: any      # any, usa (easier), grdq (British), tny (medium-hard), beq (harder), tnym (minis), nyt / nytm (your NYT downloads), or a subfolder
+     puzzle_size: daily      # mini, daily (15x15), big (Sunday-size), or any; not needed for tnym/nytm
    ```
 
    The same file works game after game, since each generation picks a fresh puzzle and records it in `library/played.json`. The spoiler log names the puzzle that was picked. To choose an exact puzzle instead, set `puz_file_path` to a `.puz` file, or run `tools/get_crossword.bat`, which bakes a puzzle into the YAML.
@@ -107,9 +107,11 @@ Without that entry, it looks in `crossword_library` inside the Archipelago folde
 | `beq`: Brendan Emmett Quigley | ~1,930 (2008 on) | Harder, like NYT Thu–Sat |
 | `tny`: The New Yorker | ~1,370 (2018 on) | Medium to hard, NYT Wed–Fri feel; Mondays are the hardest |
 | `grdq`: Guardian Quick | ~8,500 (numbered, back to about 2000) | Straight (non-cryptic) clues, easy to medium; 13×13 British-style grid where about half the squares belong to only one clue |
-| `tnym`: New Yorker Mini | ~200 (2024 on, about two a week) | 5×5 minis; the only source for `puzzle_size: mini` |
+| `tnym`: New Yorker Mini | ~200 (2024 on, about two a week) | 5×5 minis; picks a mini without needing `puzzle_size` |
 
 Only sources whose `robots.txt` allows automated downloads are used. Puzzles stay on your PC and aren't committed to this repo. The tool can also grab today's free NYT Mini (`nytm`), today's puzzle from other outlets (e.g. `uni`), or NYT puzzles if you have a subscription. It needs Python 3.10–3.13 and uses `uv` if it's installed.
+
+**Your own NYT puzzles:** NYT downloads (menu option 6) are saved to `library/nyt` and `library/nytm`, which git ignores. To save some without playing yet, use `get_crossword.py nyt --date 2024-05-01..2024-05-07 --keep` (up to a week at a time, spaced out). Then play one with `puzzle_source: nyt` or `get_crossword.py random --from nyt`. These folders are never bulk-stocked and `any` never picks them, so NYT puzzles don't end up in shared games by accident. Host those games on your own PC rather than archipelago.gg so the puzzle stays on this computer.
 
 ### Hosting on your own PC
 

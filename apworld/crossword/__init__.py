@@ -93,7 +93,8 @@ class CrosswordWorld(World):
             library_dir = Path(self.settings.library_path.resolve())
             source = str(options.puzzle_source.current_key)
             size = options.puzzle_size.current_key
-            path, self.library_pick = library.pick_puzzle(library_dir, source, size, self.random)
+            day = options.puzzle_day.current_key
+            path, self.library_pick = library.pick_puzzle(library_dir, source, size, self.random, day)
             data = path.read_bytes()
 
 

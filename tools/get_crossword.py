@@ -11,7 +11,14 @@ Run with no arguments for a menu, or e.g.:
     get_crossword.py uni                      today's Universal (free)
     get_crossword.py path/to/puzzle.puz       a .puz you already have
     get_crossword.py nyt --date 2024-05-01    NYT (needs subscription login)
+    get_crossword.py nyt --date 2024-05-01..2024-05-07 --keep
+                                              add up to a week of NYT to library/nyt, no YAML
+    get_crossword.py random --from nyt        play one of your saved NYT puzzles
+    get_crossword.py random --from nyt --day monday
     get_crossword.py --nyt-login              store your NYT-S cookie
+
+NYT puzzles are saved in library/nyt and library/nytm, which git ignores. They're for
+your own play only: never bulk-stocked, and never picked by "any".
 """
 import argparse
 import base64
@@ -22,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 
@@ -41,6 +49,35 @@ FREE_SOURCES = {
 }
 NYT_SOURCES = {"nyt": "New York Times", "nytm": "New York Times Mini"}
 NYT_MINI_TODAY_URL = "https://www.nytimes.com/svc/crosswords/v6/puzzle/mini.json"
+# A personal-use pace, not an archive grab (NYT's terms forbid bulk downloading)
+NYT_MAX_DAYS = 7
+NYT_DELAY = 3.0
+
+
+def parse_dates(text: str | None) -> list[str | None]:
+    """'2024-05-01' or '2024-05-01..2024-05-07' -> list of ISO dates; None -> [None] (latest)."""
+    if not text:
+        return [None]
+    first, _, last = text.partition("..")
+    try:
+        start = datetime.date.fromisoformat(first.strip())
+        end = datetime.date.fromisoformat(last.strip()) if last else start
+    except ValueError:
+        sys.exit(f"Bad date '{text}'. Use YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD.")
+    if end < start:
+        start, end = end, start
+    days = (end - start).days + 1
+    if days > NYT_MAX_DAYS:
+        sys.exit(f"That's {days} days. Get at most {NYT_MAX_DAYS} at a time.")
+    return [(start + datetime.timedelta(d)).isoformat() for d in range(days)]
+
+
+def keep_nyt(source: str, puz: Path, date: str) -> Path:
+    """Copy an NYT download into the private library; returns the path to play from."""
+    saved = puzzle_library.save_private(puz.read_bytes(), source, date)
+    if saved:
+        print(f"  Saved to library/{source}/{saved.name}")
+    return saved or puz
 
 
 def load_settings() -> dict:
@@ -61,7 +98,7 @@ def xword_dl_cmd() -> list[str]:
     return [exe]
 
 
-def download(source: str, date: str | None) -> Path:
+def download(source: str, date: str | None, exit_on_fail: bool = True) -> Path | None:
     out = Path(tempfile.mkdtemp()) / "puzzle.puz"
     cmd = xword_dl_cmd() + [source, "-o", str(out)]
     if date:
@@ -73,6 +110,8 @@ def download(source: str, date: str | None) -> Path:
         if source in NYT_SOURCES:
             print("\nNYT download failed. NYT needs your subscription login. Run this tool's"
                   " 'Set up NYT login' option (or --nyt-login) and paste your NYT-S cookie.")
+        if not exit_on_fail:
+            return None
         sys.exit(1)
     return out
 
@@ -154,7 +193,8 @@ Crossword:
     print(f"\nWrote {path}")
     print(f"  Puzzle: {title or label}, {width}x{height}, slot name '{slot_name}'")
     if has_rebus:
-        print("  Note: this puzzle has rebus squares. Type only the FIRST letter in those squares.")
+        print("  Note: this puzzle has rebus squares (several letters in one square). In the web client,"
+              " press Rebus (Esc on a keyboard) to type them all, or just type the first letter.")
     others = [p.name for p in players_dir.glob("*.yaml") if p != path]
     if others:
         print(f"  Heads up: Generate uses every YAML in {players_dir}. Also there: {', '.join(others)}")
@@ -181,11 +221,15 @@ def menu(settings: dict) -> argparse.Namespace:
     print("  6) NYT crossword (needs subscription login)")
     print("  7) Set up NYT login")
     choice = input("\nChoose 1-7: ").strip()
-    ns = argparse.Namespace(what=[], date=None, nyt_login=False, name=None, size=None, lib_from=None, count=None)
+    ns = argparse.Namespace(what=[], date=None, nyt_login=False, name=None, size=None, lib_from=None, count=None,
+                            keep=False, day=None)
     if choice == "1":
         ns.what = ["random"]
-        ns.lib_from = input("Source: usa (easier), grdq (British, easy-medium), tny (medium-hard), beq (harder), tnym (minis), blank = any: ").strip() or None
-        ns.size = input("Size: mini, daily, big, blank = any: ").strip() or None
+        ns.lib_from = input("Source: usa (easier), grdq (British, easy-medium), tny (medium-hard), beq (harder), tnym (minis), nyt / nytm (your NYT downloads), blank = any: ").strip() or None
+        ns.day = input("Day of week (monday ... sunday; dated sources only), blank = any: ").strip().lower() or None
+        if ns.day not in puzzle_library.DAYS:
+            ns.day = None
+            ns.size = input("Size: mini, daily, big, blank = any: ").strip() or None
     elif choice == "2":
         ns.what = ["stock"] + (input("Sources: usa, beq, tny, tnym, grdq, blank = all: ").split() or [])
         ns.count = input("How many new puzzles per source (number or 'all') [200]: ").strip() or "200"
@@ -200,8 +244,13 @@ def menu(settings: dict) -> argparse.Namespace:
     elif choice == "5":
         ns.what = [input("Path to .puz file: ").strip().strip('"')]
     elif choice == "6":
-        ns.what = ["nyt"]
-        ns.date = input("Date (blank for today, e.g. 2024-05-01): ").strip() or None
+        ns.what = [input("nyt (daily) or nytm (Mini) [nyt]: ").strip() or "nyt"]
+        ns.date = input(f"Date, or a range of up to {NYT_MAX_DAYS} days (e.g. 2024-05-01 or"
+                        " 2024-05-01..2024-05-07; blank for today): ").strip() or None
+        ns.keep = ".." in (ns.date or "") or \
+            input("Play it now (p) or just save it to your library (s)? [p]: ").strip().lower() == "s"
+        if ns.keep:
+            return ns
     elif choice == "7":
         ns.nyt_login = True
     else:
@@ -216,12 +265,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", nargs="*",
                         help="random | stock [usa beq] | an xword-dl source (nytm, uni, usa, ...) | a .puz path")
-    parser.add_argument("--date", help="puzzle date, e.g. 2024-05-01")
+    parser.add_argument("--date", help="puzzle date, e.g. 2024-05-01 (NYT: a range like 2024-05-01..2024-05-07)")
+    parser.add_argument("--keep", action="store_true", help="NYT: only save to library/nyt or nytm, no YAML")
     parser.add_argument("--name", help="Archipelago slot name for the YAML")
     parser.add_argument("--players-dir", help="where to write the YAML (default: Archipelago Players folder)")
     parser.add_argument("--nyt-login", action="store_true", help="store your NYT-S cookie for NYT downloads")
     parser.add_argument("--from", dest="lib_from", choices=list(puzzle_library.SOURCES), help="random: library source")
     parser.add_argument("--size", choices=list(puzzle_library.SIZES), help="random: puzzle size")
+    parser.add_argument("--day", choices=puzzle_library.DAYS, help="random: day of week (dated sources); overrides --size")
     parser.add_argument("--count", help="stock: new puzzles per source, or 'all' (default 200)")
     args = parser.parse_args()
     settings = load_settings()
@@ -238,17 +289,38 @@ def main():
 
     if args.what[0] == "stock":
         count = None if str(args.count).lower() == "all" else int(args.count or 200)
-        for source in args.what[1:] or list(puzzle_library.SOURCES):
+        for source in args.what[1:] or puzzle_library.STOCK_SOURCES:
             puzzle_library.stock(source, count)
+        return
+
+    source = args.what[0]
+    dates = parse_dates(args.date) if source in NYT_SOURCES else [args.date]
+    if len(dates) > 1 and not args.keep:
+        sys.exit("A date range only works with --keep (save to library, no YAML).")
+    if args.keep:
+        if source not in NYT_SOURCES:
+            sys.exit("--keep is for NYT downloads (nyt, nytm).")
+        saved = 0
+        for i, date in enumerate(dates):
+            if i:
+                time.sleep(NYT_DELAY)
+            if source == "nytm" and not date:
+                puz, date = download_free_mini()
+            else:
+                puz = download(source, date, exit_on_fail=False)
+            if puz:
+                saved += keep_nyt(source, puz, date or datetime.date.today().isoformat()).is_relative_to(
+                    puzzle_library.LIBRARY)
+        print(f"\nSaved {saved} of {len(dates)}. Library: {puzzle_library.summary()}")
+        print(f"Play one with: get_crossword.py random --from {source}")
         return
 
     slot_name = (args.name or settings.get("slot_name") or "Crossword")[:16]
     settings["slot_name"] = slot_name
     save_settings(settings)
 
-    source = args.what[0]
     if source == "random":
-        puz = puzzle_library.pick_random(args.lib_from, args.size)
+        puz = puzzle_library.pick_random(args.lib_from, args.size, args.day)
         if not puz:
             sys.exit("No unplayed puzzles match. Stock up the library first (menu option 2).")
         label = f"{puzzle_library.SOURCES[puz.parent.name]} {puz.stem.split('-', 1)[1]}"
@@ -265,12 +337,18 @@ def main():
     elif source == "nytm" and not args.date:
         puz, date = download_free_mini()
         label = f"NYT Mini {date}"
+        puz = keep_nyt(source, puz, date)
     else:
         puz = download(source, args.date)
         name = {**NYT_SOURCES, **FREE_SOURCES}.get(source, source)
-        label = f"{name} {args.date or datetime.date.today().isoformat()}"
+        date = args.date or datetime.date.today().isoformat()
+        label = f"{name} {date}"
+        if source in NYT_SOURCES:
+            puz = keep_nyt(source, puz, date)
 
     write_yaml(puz, slot_name, find_players_dir(settings), label)
+    if puz.is_relative_to(puzzle_library.LIBRARY):
+        puzzle_library.mark_played(puz)   # so random picks don't hand it back
     print("\nNext: Archipelago Launcher > Generate, then host the game (see README).")
 
 

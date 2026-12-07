@@ -90,6 +90,8 @@ header button { background: none; border: 0; padding: 4px 6px; font-size: 18px; 
 .cell.reveal { color: var(--reveal); font-weight: 700; }
 .cell.inword { background: var(--inword); }
 .cell.sel { background: var(--sel); }
+.cell.multi { letter-spacing: -.04em; white-space: nowrap; overflow: hidden; }
+.cell.rebusing { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
 
 #lists { max-width: 640px; margin: 14px auto 0; }
 #lists h3 { margin: 14px 4px 6px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
@@ -172,6 +174,7 @@ header button { background: none; border: 0; padding: 4px 6px; font-size: 18px; 
 }
 .key.wide { max-width: 64px; flex: 1.5; font-size: 15px; }
 .key:active { background: var(--line); }
+.key.on { background: var(--accent); color: #fff; }
 @media (pointer: fine) { #kbd { display: none; } }
 
 @media (min-width: 900px) {
@@ -687,7 +690,7 @@ const otherDir = d => (d === 'A' ? 'D' : 'A');
 function buildGame(sd, key) {
   const g = {
     key, sd, cells: [], words: new Map(), items: [], checked: new Set(), unlocked: new Set(),
-    entries: store.get(key, {}), sel: -1, dir: 'A', mode: 'grid', goalSent: false, connectedAt: 0,
+    entries: store.get(key, {}), sel: -1, rebusAt: null, dir: 'A', mode: 'grid', goalSent: false, connectedAt: 0,
     title: sd.grid?.title || 'Crossword',
   };
   // Clues arrive in the server's unlock order; the first n are visible
@@ -705,12 +708,14 @@ function buildGridModel(g, grid) {
   const W = grid.width, H = grid.height;
   const open = (r, c) => r >= 0 && c >= 0 && r < H && c < W && grid.layout[r][c] !== '#';
   const circles = new Set(grid.circles || []);
+  const rebus = grid.rebus || {};   // square index -> full answer for multi-letter squares
   const cells = [];
   const words = new Map();
   let n = 1;
   for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
     const i = r * W + c;
-    cells.push({ i, r, c, black: !open(r, c), num: 0, circle: circles.has(i), A: null, D: null, sol: '' });
+    cells.push({ i, r, c, black: !open(r, c), num: 0, circle: circles.has(i), A: null, D: null, sol: '',
+                 rebus: rebus[i] ? String(rebus[i]).toUpperCase() : '' });
   }
   for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
     if (!open(r, c)) continue;
@@ -765,7 +770,11 @@ function buildListModel(g) {
 }
 
 const wordsOf = cell => [cell.A, cell.D].filter(Boolean).map(k => game.words.get(k));
-const letterAt = cell => (cell.fixed ? cell.sol : game.entries[cell.i] || '');
+const letterAt = cell => (cell.fixed ? cell.rebus || cell.sol : game.entries[cell.i] || '');
+const isRight = cell => {
+  const v = letterAt(cell);
+  return !!cell.sol && (v === cell.sol || (!!cell.rebus && v === cell.rebus));
+};
 const countItems = id => game.items.filter(it => it.item === id).length;
 
 // Apply received items + checked locations to the board
@@ -806,7 +815,7 @@ function evaluate() {
     changed = false;
     for (const w of g.words.values()) {
       if (!w.hasClue || w.done) continue;
-      if (w.cells.every(i => g.cells[i].sol && letterAt(g.cells[i]) === g.cells[i].sol)) {
+      if (w.cells.every(i => isRight(g.cells[i]))) {
         g.checked.add(w.locId);
         solved.push(w);
         changed = true;
@@ -854,6 +863,7 @@ function activeWord() {
 function selectCell(i) {
   const g = game, cell = g.cells[i];
   if (!cell || cell.black) return;
+  if (g.rebusAt != null && i !== g.rebusAt) { g.rebusAt = null; evaluate(); }
   if (i === g.sel) {
     if (cell[otherDir(g.dir)]) g.dir = otherDir(g.dir);
   } else {
@@ -867,6 +877,7 @@ function selectCell(i) {
 
 function selectWord(w, doRender = true) {
   const g = game;
+  g.rebusAt = null;
   g.dir = w.dir;
   g.sel = w.cells.find(i => g.cells[i].editable && !g.entries[i]) ??
           w.cells.find(i => g.cells[i].editable) ?? w.cells[0];
@@ -886,9 +897,40 @@ function stepWord(step) {
 
 function saveEntries() { store.set(game.key, game.entries); }
 
+// Rebus mode: letters go into the selected square without moving on, until it's switched off
+function toggleRebus() {
+  const g = game;
+  if (!g || g.mode !== 'grid' || g.sel < 0) return;
+  if (g.rebusAt == null) {
+    if (!g.cells[g.sel].editable) return;
+    g.rebusAt = g.sel;
+    return render();
+  }
+  finishRebus();
+}
+
+function finishRebus() {
+  const g = game, at = g.rebusAt;
+  if (at == null) return;
+  g.rebusAt = null;
+  const w = activeWord();
+  if (!g.entries[at] || !w) return render();
+  let q = w.cells.indexOf(at) + 1;
+  while (q < w.cells.length && !g.cells[w.cells[q]].editable) q++;
+  if (q < w.cells.length) g.sel = w.cells[q];
+  const solved = evaluate();
+  if (solved.includes(w)) stepWord(1);
+  else render();
+}
+
 function typeLetter(ch) {
   const g = game, w = activeWord();
   if (!w) return;
+  if (g.rebusAt != null) {
+    g.entries[g.rebusAt] = ((g.entries[g.rebusAt] || '') + ch).slice(0, 10);
+    saveEntries();
+    return render();
+  }
   let p = w.cells.indexOf(g.sel);
   while (p < w.cells.length && !g.cells[w.cells[p]].editable) p++;
   if (p >= w.cells.length) return;
@@ -905,6 +947,12 @@ function typeLetter(ch) {
 function backspace() {
   const g = game, w = activeWord();
   if (!w) return;
+  if (g.rebusAt != null) {
+    const v = (g.entries[g.rebusAt] || '').slice(0, -1);
+    if (v) g.entries[g.rebusAt] = v; else delete g.entries[g.rebusAt];
+    saveEntries();
+    return render();
+  }
   if (g.cells[g.sel].editable && g.entries[g.sel]) {
     delete g.entries[g.sel];
   } else {
@@ -919,6 +967,7 @@ function backspace() {
 function moveSel(dr, dc) {
   const g = game;
   if (g.mode !== 'grid' || g.sel < 0) return;
+  if (g.rebusAt != null) { g.rebusAt = null; evaluate(); }
   const dir = dc ? 'A' : 'D';
   if (g.dir !== dir && g.cells[g.sel][dir]) { g.dir = dir; return render(); }
   let { r, c } = g.cells[g.sel];
@@ -934,6 +983,7 @@ function moveSel(dr, dc) {
 function handleKey(k) {
   if (!game) return;
   if (k === 'BACK') backspace();
+  else if (k === 'REBUS') toggleRebus();
   else if (/^[A-Z0-9]$/.test(k)) typeLetter(k);
 }
 
@@ -947,6 +997,8 @@ document.addEventListener('keydown', e => {
   else if (k === 'ArrowRight') moveSel(0, 1);
   else if (k === 'ArrowUp') moveSel(-1, 0);
   else if (k === 'ArrowDown') moveSel(1, 0);
+  else if (k === 'Escape' || k === 'Insert') handleKey('REBUS');
+  else if ((k === 'Enter' || k === 'Tab') && game.rebusAt != null) finishRebus();
   else if (k === 'Tab' || k === 'Enter') stepWord(e.shiftKey ? -1 : 1);
   else if (k === ' ') { const c = game.cells[game.sel]; if (c && c[otherDir(game.dir)]) { game.dir = otherDir(game.dir); render(); } }
   else return;
@@ -1004,7 +1056,11 @@ function render() {
       if (cell.circle) cls.push('circle');
       if (inWord.has(cell.i)) cls.push('inword');
       if (cell.i === g.sel) cls.push('sel');
-      cell.letterNode.nodeValue = letterAt(cell);
+      if (cell.i === g.rebusAt) cls.push('rebusing');
+      const text = letterAt(cell);
+      cell.letterNode.nodeValue = text;
+      if (text.length > 1) cls.push('multi');
+      cell.el.style.fontSize = text.length > 1 ? `calc(var(--cell) * ${Math.min(.5, 1.5 / text.length).toFixed(3)})` : '';
     }
     cell.el.className = cls.join(' ');
   }
@@ -1013,6 +1069,7 @@ function render() {
     const h = hintOf(w);
     if (h) g.cells[w.cells[0]].el.classList.add('hinted', ...(h.status === 30 ? ['prio'] : []));
   }
+  document.querySelector('.key[data-k="REBUS"]')?.classList.toggle('on', g.rebusAt != null);
   renderLists(aw);
   renderClueBar(aw);
   renderBadges();
@@ -1068,7 +1125,8 @@ function renderClueBar(aw) {
   const b = document.createElement('b');
   b.textContent = aw.num + aw.dir;
   const t = document.createElement('span');
-  t.textContent = aw.unlocked || aw.done ? aw.text + (aw.done ? '  ✓' : '')
+  t.textContent = game.rebusAt != null ? 'Rebus: type all the letters, then tap Rebus again.'
+    : aw.unlocked || aw.done ? aw.text + (aw.done ? '  ✓' : '')
                               : `🔒 Clue locked. Fill it in from crossings to solve it early (${aw.cells.length} letters).`;
   const h = hintOf(aw);
   if (h) { const hl = document.createElement('span'); hl.className = 'hl'; hl.textContent = hintText(h); t.append(hl); }
@@ -1107,13 +1165,14 @@ function buildKeyboard() {
     const row = document.createElement('div');
     row.className = 'krow';
     for (const ch of letters) row.append(makeKey(ch, ch));
-    if (r === 2) row.append(makeKey('⌫', 'BACK', true));
+    if (r === 2) { row.prepend(makeKey('Rebus', 'REBUS', true)); row.append(makeKey('⌫', 'BACK', true)); }
     $('kbd').append(row);
   });
 }
 function makeKey(label, k, wide) {
   const b = document.createElement('button');
   b.className = 'key' + (wide ? ' wide' : '');
+  b.dataset.k = k;
   b.textContent = label;
   b.addEventListener('pointerdown', e => { e.preventDefault(); handleKey(k); });
   return b;

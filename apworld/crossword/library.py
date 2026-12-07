@@ -3,13 +3,20 @@ Picks a random unplayed .puz from the host's crossword library (one subfolder pe
 e.g. library/usa, library/beq). played.json in the library root is shared with the
 library tools, so puzzles aren't repeated across games.
 """
+import datetime
 import json
 import os
+import re
 import threading
 from pathlib import Path
 
 SIZES = {"mini": (0, 8), "daily": (9, 17), "big": (18, 99)}
 PLAYED_FILE = "played.json"
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+# Personal-subscription folders: only used when a YAML names them, never by "any"
+PRIVATE_SOURCES = {"nyt", "nytm"}
+# Sources that only have minis, so puzzle_size doesn't need to say so too
+MINI_SOURCES = {"tnym", "nytm"}
 
 # Puzzles chosen by other Crossword slots in this generation, so two slots don't share one
 _picked_this_run: set[str] = set()
@@ -38,28 +45,46 @@ def width_of(path: Path) -> int:
         return f.read(1)[0]
 
 
-def pick_puzzle(library: Path, source: str, size: str, rng) -> tuple[Path, str]:
-    """Return (path, path relative to the library) of a random unplayed puzzle."""
+def day_of(path: Path) -> str | None:
+    """Weekday from a dated file name like nyt-2024-05-01.puz, or None if undated."""
+    m = re.search(r"(\d{4}-\d{2}-\d{2})\.puz$", path.name)
+    try:
+        return DAYS[datetime.date.fromisoformat(m.group(1)).weekday()] if m else None
+    except ValueError:
+        return None
+
+
+def pick_puzzle(library: Path, source: str, size: str, rng, day: str = "any") -> tuple[Path, str]:
+    """Return (path, path relative to the library) of a random unplayed puzzle.
+    A specific day replaces the size filter, since the day already decides the size."""
     if not library.is_dir():
         raise FileNotFoundError(f"Crossword library folder not found: {library}. "
                                 f"Set crossword_options.library_path in host.yaml.")
-    folders = sorted(d for d in library.iterdir() if d.is_dir()) if source == "any" else [library / source]
+    folders = (sorted(d for d in library.iterdir() if d.is_dir() and d.name not in PRIVATE_SOURCES)
+               if source == "any" else [library / source])
     played = load_played(library) | _picked_this_run
     lo, hi = SIZES.get(size, (0, 99))
+    if day != "any" or source in MINI_SOURCES:
+        lo, hi = 0, 99
     unplayed = [p for folder in folders for p in sorted(folder.glob("*.puz"))
-                if p.relative_to(library).as_posix() not in played]
+                if p.relative_to(library).as_posix() not in played and (day == "any" or day_of(p) == day)]
     # Shuffle, then read sizes only until one fits; opening thousands of files up front is slow
     rng.shuffle(unplayed)
     path = next((p for p in unplayed if lo <= width_of(p) <= hi), None)
     if path is None:
-        total = sum(1 for folder in folders for p in folder.glob("*.puz") if lo <= width_of(p) <= hi)
-        what = f"'{size}' puzzles from '{source}'"
+        total = sum(1 for folder in folders for p in folder.glob("*.puz")
+                    if lo <= width_of(p) <= hi and (day == "any" or day_of(p) == day))
+        what = f"{day.capitalize()} puzzles from '{source}'" if day != "any" else f"'{size}' puzzles from '{source}'"
         why = (f"All {total} {what} have been played (see {PLAYED_FILE})." if total else
                f"The library has no {what}. Available folders: "
                f"{', '.join(d.name for d in sorted(library.iterdir()) if d.is_dir()) or 'none'}.")
-        raise FileNotFoundError(f"{why} Library: {library}. Stock up with get_crossword.bat "
-                                f"(minis come from the 'tnym' source), or change puzzle_source/puzzle_size "
-                                f"in the YAML.")
+        if source in PRIVATE_SOURCES:
+            how = (f"Download more with get_crossword.bat {source} --date YYYY-MM-DD..YYYY-MM-DD --keep, "
+                   f"or change puzzle_source/puzzle_day in the YAML.")
+        else:
+            how = ("Stock up with get_crossword.bat (minis come from the 'tnym' source), "
+                   "or change puzzle_source/puzzle_size/puzzle_day in the YAML.")
+        raise FileNotFoundError(f"{why} Library: {library}. {how}")
     rel = path.relative_to(library).as_posix()
     _picked_this_run.add(rel)
     return path, rel

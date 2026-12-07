@@ -91,12 +91,14 @@ class PuzzleSource(TextChoice):
     """
     Where the puzzle comes from when no puz_file_path or puz_file_contents is given:
     a random unplayed puzzle from the host's crossword library.
-    any: any source in the library
+    any: any source in the library except your private NYT folders
     usa: USA Today (easier, like NYT Monday-Wednesday)
     beq: Brendan Emmett Quigley (harder, like NYT Thursday-Saturday)
     tny: The New Yorker (medium to hard; Mondays are the hardest)
-    tnym: New Yorker Mini (5x5; use with puzzle_size: mini)
+    tnym: New Yorker Mini (5x5)
     grdq: Guardian Quick (13x13 British-style grid, straight clues, easy to medium)
+    nyt: New York Times, from puzzles you downloaded with your own subscription
+    nytm: New York Times Mini (5x5), from your own downloads like nyt
     Any other text picks from the library subfolder with that name.
     """
     display_name = "Puzzle Source"
@@ -106,12 +108,16 @@ class PuzzleSource(TextChoice):
     option_tnym = 3
     option_tny = 4
     option_grdq = 5
+    option_nyt = 6
+    option_nytm = 7
     default = 0
 
 
 class PuzzleSize(Choice):
     """
-    Size of the library puzzle.
+    Size of the library puzzle. Only needed for sources with mixed sizes (any, usa, beq, tny, nyt):
+    it's ignored for the mini-only sources (tnym, nytm), which always give a mini, and when
+    puzzle_day is set, since the day decides the size.
     mini: up to 8 squares wide (about 10 clues)
     daily: 9-17 wide, the standard 15x15 (about 75 clues)
     big: 18+ wide, Sunday-size (about 140 clues)
@@ -125,11 +131,33 @@ class PuzzleSize(Choice):
     default = 2
 
 
+class PuzzleDay(Choice):
+    """
+    Day of the week the library puzzle ran, for dated sources (nyt, nytm, usa, tny).
+    NYT gets harder from Monday (easiest) to Saturday (hardest); Sunday is a 21x21
+    at about Thursday level. Thursdays usually have a trick and are often unplayable, so
+    there are fewer of them.
+    When a day is set, puzzle_size is ignored (the day already decides the size).
+    any: any day
+    """
+    display_name = "Puzzle Day"
+    option_any = 0
+    option_monday = 1
+    option_tuesday = 2
+    option_wednesday = 3
+    option_thursday = 4
+    option_friday = 5
+    option_saturday = 6
+    option_sunday = 7
+    default = 0
+
+
 @dataclass
 class CrosswordOptions(PerGameCommonOptions):
     # Which puzzle: a random library puzzle by source/size, unless one of the two file options is set
     puzzle_source: PuzzleSource
     puzzle_size: PuzzleSize
+    puzzle_day: PuzzleDay
     puz_file_path: FilePath
     puz_file_contents: Base64FileContents
 
