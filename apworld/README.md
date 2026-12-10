@@ -19,6 +19,16 @@ Two backward-compatible additions. Items, locations and logic are unchanged, and
 - Picked puzzles are added to `played.json` in the library once generation succeeds, and two Crossword slots in one seed never get the same puzzle.
 - The spoiler log names the puzzle.
 
+**3. DeathLink, TrapLink and traps.** New options: `death_link` (the standard AP option), `death_link_lives` (default 20), `trap_link` and `trap_percent` (default 10).
+- `trap_percent` turns that share of the Cross Letter items into twelve new trap items, ids 3-14 (classification `trap`).
+  - Ids 3-7 are Spanish, Blackout, Scramble, Fog and Reverse Trap. Ids 8-14 are German, French, Latin, Greek, Gaelic, Portuguese and Italian Trap.
+  - Half the traps are the eight language traps and half are the other four. Each half comes in equal shares, and any remainder is picked at random.
+  - New traps must be appended to `TRAP_NAMES`, because the web client knows the ids.
+  - `cross_letters_per_reward` divides by the Cross Letters that remain, so collecting all of them still fills the grid.
+  - The item group `Traps` covers all twelve.
+- Slot data gets `death_link`, `death_link_lives` and `trap_link`. The web client does the rest: it joins the DeathLink/TrapLink tags, counts lives, wipes words, and runs the trap queue.
+- With `trap_percent: 0` and both links off, the item pool is the same as before.
+
 ## Build
 
 `dist/crossword.apworld` is this folder zipped with `crossword/` at the root. Install it by copying it into Archipelago's `custom_worlds` folder. Only the person generating the game needs it.

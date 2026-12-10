@@ -182,7 +182,16 @@ header button { background: none; border: 0; padding: 4px 6px; font-size: 18px; 
 .symrow .key { flex: 0 0 auto; min-width: 30px; height: 36px; font-size: 17px; }
 .symrow .key.wide { min-width: 56px; max-width: none; }
 .cell.blanksq { color: var(--muted); font-weight: 400; }
-@media (pointer: fine) { #kbd { display: none; } }
+@media (pointer: fine) { #kbd { display: none; } .scrambled #kbd { display: block; } }
+
+/* ---------- DeathLink / traps ---------- */
+header .traps { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cell.wrong { background: #f4a9a0; animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+/* Fog Trap: typed letters blur; the clue number stays readable */
+.cell.fog { color: transparent; text-shadow: 0 0 calc(var(--cell) * .2) rgba(0, 0, 0, .85); }
+.cell.fog .n { color: #121212; text-shadow: none; }
+.clue.broken .txt::after { content: "  💀"; }
 
 @media (min-width: 900px) {
   #main { display: flex; gap: 24px; justify-content: center; align-items: flex-start; }
@@ -234,6 +243,7 @@ header button { background: none; border: 0; padding: 4px 6px; font-size: 18px; 
   <header>
     <span class="dot" id="dot" title="Connection"></span>
     <span class="title" id="title">Crossword</span>
+    <span class="traps" id="traps" hidden></span>
     <span class="stats" id="stats"></span>
     <button id="menuBtn" title="Disconnect" aria-label="Disconnect">⏏</button>
   </header>
@@ -282,7 +292,36 @@ const SYMBOLS = "-/,.#!?*=:;()&'\"+@$%";
 const FOLD = { 'Æ': 'A', 'Ø': 'O', 'Œ': 'O', 'ß': 'S', 'Ð': 'D', 'Þ': 'T' };
 const fold = s => [...s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')].map(ch => FOLD[ch] || ch).join('');
 const isTypable = k => /^[A-Z0-9]$/.test(k) || (k.length === 1 && SYMBOLS.includes(k));
-const ITEM_NAMES = { 1: 'Clue Unlock', 2: 'Cross Letter' };
+// Trap items (ids 3-14 in Items.py, same order) and what each one does; every trap lasts TRAP_MS.
+// Language traps (lang = translator code) show one language at a time; the rest stack.
+const TRAPS = {
+  spanish:    { id: 3,  name: 'Spanish Trap',    icon: '🇪🇸', desc: 'clues in Spanish', lang: 'es' },
+  blackout:   { id: 4,  name: 'Blackout Trap',   icon: '⬛', desc: 'clues hidden' },
+  scramble:   { id: 5,  name: 'Scramble Trap',   icon: '🔀', desc: 'keyboard scrambled' },
+  fog:        { id: 6,  name: 'Fog Trap',        icon: '🌫️', desc: 'your letters blurred' },
+  reverse:    { id: 7,  name: 'Reverse Trap',    icon: '🔁', desc: 'clues backwards' },
+  german:     { id: 8,  name: 'German Trap',     icon: '🇩🇪', desc: 'clues in German', lang: 'de' },
+  french:     { id: 9,  name: 'French Trap',     icon: '🇫🇷', desc: 'clues in French', lang: 'fr' },
+  latin:      { id: 10, name: 'Latin Trap',      icon: '🏛️', desc: 'clues in Latin', lang: 'la' },
+  greek:      { id: 11, name: 'Greek Trap',      icon: '🇬🇷', desc: 'clues in Greek', lang: 'el' },
+  gaelic:     { id: 12, name: 'Gaelic Trap',     icon: '🇮🇪', desc: 'clues in Irish Gaelic', lang: 'ga' },
+  portuguese: { id: 13, name: 'Portuguese Trap', icon: '🇵🇹', desc: 'clues in Portuguese', lang: 'pt' },
+  italian:    { id: 14, name: 'Italian Trap',    icon: '🇮🇹', desc: 'clues in Italian', lang: 'it' },
+};
+const TRAP_ITEMS = Object.fromEntries(Object.entries(TRAPS).map(([k, t]) => [t.id, k]));
+const LANGUAGE_TRAPS = Object.keys(TRAPS).filter(k => TRAPS[k].lang);
+const ITEM_NAMES = { 1: 'Clue Unlock', 2: 'Cross Letter',
+                     ...Object.fromEntries(Object.values(TRAPS).map(t => [t.id, t.name])) };
+const TRAP_MS = 60000;
+const TRAP_GAP_MS = [10000, 60000];   // spacing between traps waiting in the queue
+// TrapLink: other games' trap names -> crossword trap. Names not listed are ignored.
+// Matched without case and without a trailing "Trap"; "Reverse" is our own Reverse Trap.
+// 'language' means a random language trap.
+const TRAP_LINK_MAP = {
+  ...Object.fromEntries(Object.keys(TRAPS).map(k => [k, k])),
+  confusion: 'scramble', ice: 'fog', freeze: 'fog', darkness: 'fog',
+  literature: 'language', exposition: 'language', blind: 'blackout',
+};
 const DOWN_LOCATION_OFFSET = 10000;   // matches Locations.py LOCATION_OFFSET
 const CLIENT_GOAL = 30;
 
@@ -402,7 +441,7 @@ function handlePacket(pkt) {
       send({
         cmd: 'Connect', game: 'Crossword', name: net.login.name, password: net.login.password || null,
         uuid: deviceId(), version: { major: 0, minor: 6, build: 0, class: 'Version' },
-        items_handling: 0b111, tags: [], slot_data: true,
+        items_handling: 0b111, tags: [], slot_data: true,   // DeathLink/TrapLink tags follow in onConnected
       });
       break;
     case 'ConnectionRefused':
@@ -426,7 +465,9 @@ function handlePacket(pkt) {
     case 'PrintJSON': onPrintJSON(pkt); break;
     case 'Retrieved':
       if (game && pkt.keys && hintKey() in pkt.keys) setHints(pkt.keys[hintKey()]);
+      if (game && pkt.keys && linkKey() in pkt.keys) onLinkLoaded(pkt.keys[linkKey()]);
       break;
+    case 'Bounced': if (game) onBounced(pkt); break;
     case 'SetReply':
       if (game && pkt.key === hintKey()) setHints(pkt.value);
       break;
@@ -650,7 +691,11 @@ function onConnected(pkt) {
   game.connectedAt = Date.now();
   net.slotInfo = pkt.slot_info || {};
   requestNames();
-  send({ cmd: 'Get', keys: [hintKey()] }, { cmd: 'SetNotify', keys: [hintKey()] });
+  // Lives, wiped words and the trap queue live in data storage; nothing link-related runs until it's read
+  game.linkLoaded = false;
+  send({ cmd: 'Get', keys: [hintKey(), linkKey()] }, { cmd: 'SetNotify', keys: [hintKey()] });
+  const tags = [...(game.sd.death_link ? ['DeathLink'] : []), ...(game.sd.trap_link ? ['TrapLink'] : [])];
+  if (tags.length) send({ cmd: 'ConnectUpdate', tags });
   // Server is the source of truth; anything solved offline is re-sent by evaluate()
   game.checked = new Set(pkt.checked_locations);
   game.goalSent = false;
@@ -674,9 +719,11 @@ function onReceivedItems(pkt) {
     return;
   }
   const before = new Set(game.unlocked);
+  processTraps(pkt.index > 0);   // items arriving while connected spring at once; a backlog is spaced out
   refresh();
   const fresh = game.clues.filter(c => game.unlocked.has(c.key) && !before.has(c.key) && !game.words.get(c.key)?.done)
                           .map(c => `${c.num}${c.dir}`);
+  if (fresh.length && game.linkLoaded && activeLanguage()) translateClues(activeLanguage());   // new clues mid-trap
   if (!quiet && fresh.length) {
     toast(fresh.length === 1 ? `New clue: ${fresh[0]}` : `${fresh.length} new clues: ${fresh.join(', ')}`);
   }
@@ -705,7 +752,11 @@ function buildGame(sd, key) {
     key, sd, cells: [], words: new Map(), items: [], checked: new Set(), unlocked: new Set(),
     entries: store.get(key, {}), sel: -1, rebusAt: null, dir: 'A', mode: 'grid', goalSent: false, connectedAt: 0,
     title: sd.grid?.title || 'Crossword',
+    // DeathLink/TrapLink state: a local copy until the server's copy is read (see onLinkLoaded)
+    link: { ...freshLink(sd), ...store.get(key + ':link', {}) }, linkLoaded: false,
+    tr: { es: store.get(key + ':es', {}), ...store.get(key + ':tr', {}) },   // translations: language -> clue key -> text
   };
+  g.broken = new Set(g.link.broken);
   // Clues arrive in the server's unlock order; the first n are visible
   g.clues = sd.clues.map((c, order) => ({
     key: clueKey(c.direction, c.number), dir: c.direction === 'Down' ? 'D' : 'A', num: c.number,
@@ -807,13 +858,16 @@ function recompute() {
   }
   for (const w of g.words.values()) {
     w.unlocked = !w.hasClue || g.unlocked.has(w.key);
-    w.done = w.hasClue && g.checked.has(w.locId);
+    // A wiped (DeathLink) word keeps its check but has to be typed in again
+    w.checked = w.hasClue && g.checked.has(w.locId);
+    w.broken = w.checked && g.broken.has(w.locId);
+    w.done = w.checked && !w.broken;
   }
   for (const cell of g.cells) {
     if (cell.black) continue;
     const ws = wordsOf(cell);
     cell.reveal = g.revealed.has(cell.i);
-    cell.solved = ws.some(w => w.done);
+    cell.solved = ws.some(w => w.done) && !ws.some(w => w.broken);   // a wiped word empties shared squares too
     cell.fixed = cell.reveal || cell.solved;
     cell.open = ws.some(w => w.unlocked);
     // Locked squares can be typed too: solving a clue you haven't unlocked is allowed (out of logic)
@@ -824,15 +878,15 @@ function recompute() {
 // Send checks for every clue whose letters are all correct, locked or not
 function evaluate() {
   const g = game;
-  const solved = [];
+  const solved = [], repaired = [];
   let changed = true;
   while (changed) {   // a solved word locks its letters, which can complete crossing words
     changed = false;
     for (const w of g.words.values()) {
       if (!w.hasClue || w.done) continue;
       if (w.cells.every(i => isRight(g.cells[i]))) {
-        g.checked.add(w.locId);
-        solved.push(w);
+        if (w.broken) { g.broken.delete(w.locId); repaired.push(w); }   // its check was sent long ago
+        else { g.checked.add(w.locId); solved.push(w); }
         changed = true;
       }
     }
@@ -842,13 +896,18 @@ function evaluate() {
     send({ cmd: 'LocationChecks', locations: solved.map(w => w.locId) });
     for (const w of solved) toast(`Solved ${w.num} ${w.dir === 'A' ? 'Across' : 'Down'} ✓`);
   }
+  if (repaired.length) {
+    for (const w of repaired) toast(`Repaired ${wordName(w)} ✓`);
+    saveLink();
+  }
+  // The goal only needs every check sent; wiped words don't hold it back
   const all = [...g.words.values()].filter(w => w.hasClue);
-  if (net.connected && !g.goalSent && all.every(w => w.done)) {
+  if (net.connected && !g.goalSent && all.every(w => w.checked)) {
     send({ cmd: 'StatusUpdate', status: CLIENT_GOAL });
     g.goalSent = true;
     toast('Puzzle complete! 🎉');
   }
-  return solved;
+  return solved.concat(repaired);
 }
 
 function refresh() {
@@ -860,6 +919,353 @@ function refresh() {
     if (first) selectWord(first, false);
   }
   render();
+}
+
+// ================= DeathLink & TrapLink =================
+// Saved in the server's data storage per slot, so lives, wiped words and waiting traps survive
+// reloads and phone switches (and can't be shaken off by clearing the browser).
+
+const linkKey = () => `crossword_link_${game.team}_${game.slot}`;
+const maxLives = () => Math.max(1, game.sd.death_link_lives || 20);
+const wordName = w => `${w.num} ${w.dir === 'A' ? 'Across' : 'Down'}`;
+const myName = () => net.slotInfo[game.slot]?.name || net.login?.name || '';
+const randGap = () => TRAP_GAP_MS[0] + Math.random() * (TRAP_GAP_MS[1] - TRAP_GAP_MS[0]);
+
+function freshLink(sd) {
+  return {
+    t: 0,                 // last change (ms); the newer of the local and server copies wins
+    lives: Math.max(1, sd.death_link_lives || 20),
+    broken: [],           // location ids of solved words a DeathLink wiped
+    wrong: {},            // location id -> wrong spellings already charged
+    itemsSeen: 0,         // received items already checked for traps
+    queue: [],            // traps waiting to spring
+    gap: 0,               // ms until the next queued trap springs
+    active: {},           // trap -> ms left
+    pendingDeath: false,  // ran out of lives while offline: send it on reconnect
+  };
+}
+
+function saveLink() {
+  const g = game, L = g.link;
+  L.t = Date.now();
+  L.broken = [...g.broken];
+  store.set(g.key + ':link', L);
+  if (g.linkLoaded) {
+    send({ cmd: 'Set', key: linkKey(), default: null, want_reply: false, operations: [{ operation: 'replace', value: L }] });
+  }
+  g.linkSavedAt = performance.now();
+}
+
+function onLinkLoaded(server) {
+  const g = game;
+  if (g.linkLoaded) return;
+  if (server && typeof server === 'object' && (server.t || 0) >= (g.link.t || 0)) {
+    g.link = { ...freshLink(g.sd), ...server };
+    g.broken = new Set(g.link.broken);
+  }
+  g.linkLoaded = true;
+  if (g.link.itemsSeen > g.items.length) g.link.itemsSeen = g.items.length;
+  if (g.link.pendingDeath) sendDeath();
+  for (; g.pendingWipes > 0; g.pendingWipes--) wipeWord();
+  processTraps(false);
+  saveLink();
+  applyTraps();
+  refresh();
+  if (activeLanguage()) translateClues(activeLanguage());
+}
+
+function note(text) {
+  feed.entries.unshift({ parts: [{ text }], chat: false, mine: true });
+  if (activeTab === 'feed') renderFeed();
+  else { feed.unread++; renderBadges(); }
+}
+
+function onBounced(pkt) {
+  const tags = pkt.tags || [], d = pkt.data || {};
+  if (d.source && d.source === myName()) return;   // our own bounce coming back
+  if (tags.includes('DeathLink') && game.sd.death_link && d.time !== net.lastDeath) {
+    const who = d.source || 'someone';
+    note(`💀 DeathLink from ${who}${d.cause ? ': ' + d.cause : ''}`);
+    toast(`💀 DeathLink from ${who}`);
+    if (game.linkLoaded) wipeWord(); else game.pendingWipes = (game.pendingWipes || 0) + 1;
+  }
+  if (tags.includes('TrapLink') && game.sd.trap_link) {
+    let kind = TRAP_LINK_MAP[String(d.trap_name || '').toLowerCase().replace(/\s*trap$/, '').trim()];
+    if (kind === 'language') kind = LANGUAGE_TRAPS[Math.floor(Math.random() * LANGUAGE_TRAPS.length)];
+    if (kind && game.linkLoaded) {
+      note(`🪤 TrapLink: ${d.trap_name} from ${d.source || 'someone'}`);
+      enqueueTrap(kind, true);
+    }
+  }
+}
+
+// ---------- DeathLink ----------
+
+// A word that's completely filled in and wrong costs a life, once per spelling per clue, and one
+// keystroke costs at most one life even if it completes two wrong words.
+// A keystroke is judged at once: changing one letter of a full word costs a life every time it makes
+// a new wrong spelling. The one exception is retyping a full word from its first open square: that run
+// is judged when it reaches the last square (or you pause), so it's one attempt rather than one per letter.
+const JUDGE_PAUSE_MS = 1500;
+const isFull = w => w.cells.every(i => game.cells[i].fixed || !!game.entries[i] || game.cells[i].sol === ' ');   // a blank square counts when empty
+const fullWordsAt = at => new Set(at == null ? [] : wordsOf(game.cells[at]).filter(isFull));
+
+function judge(at, fullBefore, typedIn) {
+  const g = game;
+  if (!g.sd.death_link || at == null || !g.cells[at]) return;
+  const prev = g.lastKey, now = Date.now();
+  g.lastKey = { at, w: typedIn, t: now };
+  const ws = wordsOf(g.cells[at]).filter(w => w.hasClue && !w.done);
+  if (!ws.length) return;
+  g.pendingJudge = g.pendingJudge || new Set();
+  ws.forEach(w => g.pendingJudge.add(w));
+  clearTimeout(g.judgeTimer);
+  // Retyping a full word: started at its first open square, or continuing the run square by square
+  let retyping = false;
+  if (typedIn && fullBefore.has(typedIn) && !ws.some(w => isFull(w) && !fullBefore.has(w))) {
+    const open = typedIn.cells.filter(i => g.cells[i].editable);
+    const k = open.indexOf(at);
+    const continuing = prev && prev.w === typedIn && now - prev.t < JUDGE_PAUSE_MS && open.indexOf(prev.at) === k - 1;
+    retyping = k >= 0 && k < open.length - 1 && (k === 0 || continuing);
+  }
+  if (retyping) g.judgeTimer = setTimeout(() => { if (game === g) { judgeNow(); render(); } }, JUDGE_PAUSE_MS);
+  else judgeNow();
+}
+
+function judgeNow() {
+  const g = game;
+  const words = [...(g.pendingJudge || [])];
+  g.pendingJudge = new Set();
+  clearTimeout(g.judgeTimer);
+  const bad = [];
+  let charge = false;
+  for (const w of words) {
+    if (w.done || !isFull(w) || w.cells.every(i => isRight(g.cells[i]))) continue;
+    bad.push(w);
+    const spelling = w.cells.map(i => letterAt(g.cells[i]) || '_').join('|');
+    const tried = g.link.wrong[w.locId] || (g.link.wrong[w.locId] = []);
+    if (!tried.includes(spelling)) { tried.push(spelling); charge = true; }
+  }
+  if (!bad.length) return;
+  g.flash = new Set(bad.flatMap(w => w.cells));
+  clearTimeout(g.flashTimer);
+  g.flashTimer = setTimeout(() => { g.flash = null; render(); }, 700);
+  if (charge) loseLife(); else toast('Already tried that one');
+}
+
+function loseLife() {
+  const L = game.link;
+  L.lives = Math.max(0, L.lives - 1);
+  if (L.lives > 0) toast(`✗ Wrong: −1 life (❤ ${L.lives}/${maxLives()})`);
+  else {
+    L.lives = maxLives();
+    sendDeath();
+    toast('💀 Out of lives! DeathLink sent. Lives refilled.');
+  }
+  saveLink();
+}
+
+function sendDeath() {
+  const L = game.link;
+  if (!net.connected) { L.pendingDeath = true; return; }
+  L.pendingDeath = false;
+  net.lastDeath = Date.now() / 1000;
+  const me = myName();
+  send({ cmd: 'Bounce', tags: ['DeathLink'],
+         data: { time: net.lastDeath, source: me, cause: `${me} ran out of guesses on the crossword.` } });
+  note('💀 You ran out of lives and sent a DeathLink.');
+}
+
+// Someone else died: a random solved word is emptied (Cross Letter squares stay) and has to be typed in again
+function wipeWord() {
+  const g = game;
+  const pool = [...g.words.values()].filter(w => w.done && w.cells.some(i => !g.cells[i].reveal));
+  if (!pool.length) { toast('Nothing solved to wipe'); return; }
+  const w = pool[Math.floor(Math.random() * pool.length)];
+  g.broken.add(w.locId);
+  for (const i of w.cells) if (!g.cells[i].reveal) delete g.entries[i];
+  if (g.rebusAt != null && w.cells.includes(g.rebusAt)) g.rebusAt = null;
+  saveEntries();
+  saveLink();
+  refresh();
+  toast(`💀 ${wordName(w)} wiped. Type it in again.`);
+  note(`💀 ${wordName(w)} was wiped.`);
+}
+
+// ---------- Traps ----------
+
+// Trap items received since last time. Ones arriving while connected spring at once (queued
+// behind any waiting traps); a backlog from while you were away fires one by one, 10-60 s apart.
+function processTraps(live) {
+  const g = game, L = g.link;
+  if (!g.linkLoaded) return;
+  let changed = false;
+  for (let i = L.itemsSeen; i < g.items.length; i++) {
+    const kind = TRAP_ITEMS[g.items[i].item];
+    if (!kind) continue;
+    if (g.sd.trap_link) {
+      send({ cmd: 'Bounce', tags: ['TrapLink'],
+             data: { time: Date.now() / 1000, source: myName(), trap_name: TRAPS[kind].name } });
+    }
+    enqueueTrap(kind, live, true);
+    changed = true;
+  }
+  if (L.itemsSeen !== g.items.length) { L.itemsSeen = g.items.length; changed = true; }
+  if (changed) saveLink();
+}
+
+// The language trap showing now (only one at a time), or null
+const activeLanguage = () => LANGUAGE_TRAPS.find(k => game.link.active[k] > 0) || null;
+// A different language is showing: this language trap has to wait its turn in the queue
+const langBlocked = kind => !!TRAPS[kind].lang && !!activeLanguage() && activeLanguage() !== kind;
+
+function enqueueTrap(kind, live, quiet) {
+  const L = game.link;
+  if (live && !L.queue.length && !langBlocked(kind)) return fireTrap(kind);
+  L.queue.push(kind);
+  // A live trap held back only by another language springs as soon as that one wears off
+  if (L.queue.length === 1) L.gap = live ? 0 : randGap();
+  if (!quiet) toast(`🪤 ${TRAPS[kind].name} queued`);
+  saveLink();
+  renderTrapBar();
+}
+
+function fireTrap(kind) {
+  const L = game.link;
+  L.active[kind] = TRAP_MS;   // the same trap again starts its minute over
+  toast(`🪤 ${TRAPS[kind].name}! ${TRAPS[kind].desc} for 1 minute`);
+  saveLink();
+  applyTraps();
+  render();
+  if (TRAPS[kind].lang) translateClues(kind);
+}
+
+// Clocks run only while the page is on screen, so a trap can't run out in your pocket
+let lastTick = performance.now();
+setInterval(() => {
+  const now = performance.now(), dt = Math.min(1000, now - lastTick);
+  lastTick = now;
+  if (!game || !game.linkLoaded || document.visibilityState !== 'visible') return;
+  const L = game.link;
+  const ended = [];
+  for (const k of Object.keys(L.active)) {
+    L.active[k] -= dt;
+    if (L.active[k] <= 0) { delete L.active[k]; ended.push(k); }
+  }
+  if (L.queue.length) {
+    L.gap -= dt;
+    if (L.gap <= 0 && !langBlocked(L.queue[0])) {
+      const kind = L.queue.shift();
+      L.gap = L.queue.length ? randGap() : 0;
+      fireTrap(kind);
+    }
+  }
+  if (ended.length) {
+    toast(`${ended.map(k => TRAPS[k].name).join(', ')} wore off`);
+    saveLink();
+    applyTraps();
+    render();
+  } else if ((Object.keys(L.active).length || L.queue.length) && now - (game.linkSavedAt || 0) > 5000) {
+    saveLink();
+  }
+  renderTrapBar();
+}, 250);
+
+function renderTrapBar() {
+  const el = $('traps');
+  if (!el || !game) return;
+  const L = game.link;
+  const parts = Object.entries(L.active).map(([k, ms]) => `${TRAPS[k].icon}${Math.ceil(ms / 1000)}s`);
+  if (L.queue.length) parts.push(`🪤×${L.queue.length}`);
+  const text = parts.join(' ');
+  if (el.textContent !== text) el.textContent = text;
+  el.hidden = !text;
+}
+
+// Scramble Trap: letter keys swap places. A physical keyboard can't type letters meanwhile;
+// the on-screen keyboard is shown on desktop too and has to be clicked.
+function applyTraps() {
+  const g = game, on = !!g.link.active.scramble;
+  if (on && !g.scramble) {
+    const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+    const shuffled = letters.slice();
+    do {
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+    } while (shuffled.some((ch, i) => ch === letters[i]) && Math.random() < .9);
+    g.scramble = Object.fromEntries(letters.map((ch, i) => [ch, shuffled[i]]));
+  } else if (!on) g.scramble = null;
+  document.querySelectorAll('.key[data-home]').forEach(b => {
+    const ch = g.scramble ? g.scramble[b.dataset.home] : b.dataset.home;
+    b.dataset.k = ch;
+    b.textContent = ch;
+  });
+  $('game').classList.toggle('scrambled', !!g.scramble);
+}
+
+// Clue text as the active traps show it: Blackout hides it, Spanish translates, Reverse flips it
+function plainClue(text) {
+  return /[<&]/.test(text) ? new DOMParser().parseFromString(`<body>${text}</body>`, 'text/html').body.textContent : text;
+}
+function showClue(el, w) {
+  const A = game.link.active, lang = activeLanguage();
+  if (A.blackout) { el.append(plainClue(w.text).replace(/\S/g, '█')); return; }
+  if (!lang && !A.reverse) { appendClue(el, w.text); return; }
+  let t = lang ? (game.tr[TRAPS[lang].lang]?.[w.key] ?? '…') : plainClue(w.text);
+  if (A.reverse) t = [...t].reverse().join('');
+  el.append(t);
+}
+
+// Language traps: clues go through a free translation service (MyMemory), the clue you're on first.
+// Translations are kept, so a later trap in the same language needs no new requests for those clues.
+async function translate(text, lang) {
+  const url = `https://api.mymemory.translated.net/get?langpair=en|${lang}&q=` + encodeURIComponent(text.slice(0, 450));
+  const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  const out = j?.responseData?.translatedText;
+  if (Number(j?.responseStatus) !== 200 || !out || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(out)) {
+    throw new Error('translation refused');
+  }
+  return plainClue(out);
+}
+
+async function translateClues(kind) {
+  const g = game, lang = TRAPS[kind].lang;
+  if (g.translating === kind) return;
+  g.translating = kind;
+  const cache = g.tr[lang] || (g.tr[lang] = {});
+  try {
+    const aw = activeWord();
+    const todo = orderedWords().filter(w => (w.unlocked || w.checked) && !(w.key in cache))
+      .sort((a, b) => (b === aw) - (a === aw) || a.done - b.done);
+    let ok = 0, failed = 0;
+    const one = async w => {
+      if (game !== g || !g.link.active[kind] || failed >= 3) return;
+      try {
+        cache[w.key] = await translate(plainClue(w.text), lang);
+        ok++;
+        store.set(g.key + ':tr', g.tr);
+        render();
+      } catch { failed++; }
+    };
+    if (todo.length) await one(todo.shift());
+    if (!ok && failed && game === g && g.link.active[kind]) {
+      // No translation at all (no signal, daily limit): the trap turns into a Reverse Trap
+      g.link.active.reverse = Math.max(g.link.active.reverse || 0, g.link.active[kind]);
+      delete g.link.active[kind];
+      toast("Couldn't reach the translator, so the clues are backwards instead");
+      saveLink();
+      render();
+      return;
+    }
+    const workers = Array.from({ length: 4 }, async () => { while (todo.length) await one(todo.shift()); });
+    await Promise.all(workers);
+  } finally {
+    if (g.translating === kind) g.translating = null;
+  }
 }
 
 // ================= Selection & input =================
@@ -878,7 +1284,7 @@ function activeWord() {
 function selectCell(i) {
   const g = game, cell = g.cells[i];
   if (!cell || cell.black) return;
-  if (g.rebusAt != null && i !== g.rebusAt) { g.rebusAt = null; evaluate(); }
+  if (g.rebusAt != null && i !== g.rebusAt) { const at = g.rebusAt; g.rebusAt = null; evaluate(); judge(at, g.rebusFullBefore || new Set()); }
   if (i === g.sel) {
     if (cell[otherDir(g.dir)]) g.dir = otherDir(g.dir);
   } else {
@@ -919,6 +1325,7 @@ function toggleRebus() {
   if (g.rebusAt == null) {
     if (!g.cells[g.sel].editable) return;
     g.rebusAt = g.sel;
+    g.rebusFullBefore = fullWordsAt(g.sel);
     return render();
   }
   finishRebus();
@@ -928,12 +1335,14 @@ function finishRebus() {
   const g = game, at = g.rebusAt;
   if (at == null) return;
   g.rebusAt = null;
+  const fullBefore = g.rebusFullBefore || new Set();
   const w = activeWord();
   if (!g.entries[at] || !w) return render();
   let q = w.cells.indexOf(at) + 1;
   while (q < w.cells.length && !g.cells[w.cells[q]].editable) q++;
   if (q < w.cells.length) g.sel = w.cells[q];
   const solved = evaluate();
+  judge(at, fullBefore);
   if (solved.includes(w)) stepWord(1);
   else render();
 }
@@ -950,12 +1359,14 @@ function typeLetter(ch) {
   let p = w.cells.indexOf(g.sel);
   while (p < w.cells.length && !g.cells[w.cells[p]].editable) p++;
   if (p >= w.cells.length) return;
+  const fullBefore = fullWordsAt(w.cells[p]);
   if (ch === ' ') delete g.entries[w.cells[p]]; else g.entries[w.cells[p]] = ch;
   saveEntries();
   let q = p + 1;
   while (q < w.cells.length && !g.cells[w.cells[q]].editable) q++;
   g.sel = q < w.cells.length ? w.cells[q] : w.cells[p];
   const solved = evaluate();
+  judge(w.cells[p], fullBefore, w);
   if (solved.includes(w)) stepWord(1);
   else render();
 }
@@ -983,7 +1394,7 @@ function backspace() {
 function moveSel(dr, dc) {
   const g = game;
   if (g.mode !== 'grid' || g.sel < 0) return;
-  if (g.rebusAt != null) { g.rebusAt = null; evaluate(); }
+  if (g.rebusAt != null) { const at = g.rebusAt; g.rebusAt = null; evaluate(); judge(at, g.rebusFullBefore || new Set()); }
   const dir = dc ? 'A' : 'D';
   if (g.dir !== dir && g.cells[g.sel][dir]) { g.dir = dir; return render(); }
   let { r, c } = g.cells[g.sel];
@@ -1009,7 +1420,15 @@ document.addEventListener('keydown', e => {
   if (!game || $('game').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.matches?.('input, textarea')) return;   // typing in the chat box
   const k = e.key;
-  if (k.length === 1 && /[a-z0-9]/i.test(k)) handleKey(k.toUpperCase());
+  if (k.length === 1 && /[a-z]/i.test(k) && game.scramble) {
+    // Scramble Trap: letters only come from the (scrambled) on-screen keyboard
+    if (Date.now() - (game.scrambleNagAt || 0) > 3000) {
+      game.scrambleNagAt = Date.now();
+      toast('🔀 Scrambled! Click the on-screen keys to type letters');
+    }
+  }
+  else if (k.length === 1 && /[a-z]/i.test(k)) handleKey(k.toUpperCase());
+  else if (k.length === 1 && /[0-9]/.test(k)) handleKey(k);
   else if (k.length === 1 && SYMBOLS.includes(k)) handleKey(k);
   else if (k === 'Backspace' || k === 'Delete') handleKey('BACK');
   else if (k === 'ArrowLeft') moveSel(0, -1);
@@ -1078,6 +1497,8 @@ function render() {
       if (inWord.has(cell.i)) cls.push('inword');
       if (cell.i === g.sel) cls.push('sel');
       if (cell.i === g.rebusAt) cls.push('rebusing');
+      if (g.flash?.has(cell.i)) cls.push('wrong');
+      if (g.link.active.fog && !cell.fixed && g.entries[cell.i]) cls.push('fog');
       const text = cell.fixed && cell.sol === ' ' ? '␣' : letterAt(cell);   // a solved blank square
       cell.letterNode.nodeValue = text;
       if (text.length > 1) cls.push('multi');
@@ -1096,7 +1517,9 @@ function render() {
   renderClueBar(aw);
   renderBadges();
   const words = orderedWords();
-  $('stats').textContent = `🔓 ${words.filter(w => w.unlocked).length}/${words.length} · ✓ ${words.filter(w => w.done).length}`;
+  const lives = g.sd.death_link ? `❤ ${g.link.lives}/${maxLives()} · ` : '';
+  $('stats').textContent = `${lives}🔓 ${words.filter(w => w.unlocked).length}/${words.length} · ✓ ${words.filter(w => w.done).length}`;
+  renderTrapBar();
 }
 
 const hintOf = w => (w.hasClue && !w.done && game.hintByLoc?.get(w.locId)) || null;
@@ -1127,13 +1550,13 @@ function renderLists(aw) {
     lists.append(h);
     const words = orderedWords().filter(w => w.dir === dir);
     // Clues solved before their Clue Unlock arrived are listed too, with their text revealed
-    const shown = words.filter(w => w.unlocked || w.done);
+    const shown = words.filter(w => w.unlocked || w.checked);
     for (const w of shown) {
       const row = document.createElement('div');
-      row.className = 'clue' + (w.done ? ' done' : '') + (w === aw ? ' active' : '');
+      row.className = 'clue' + (w.done ? ' done' : '') + (w.broken ? ' broken' : '') + (w === aw ? ' active' : '');
       const num = document.createElement('span'); num.className = 'num'; num.textContent = w.num;
       const txt = document.createElement('span'); txt.className = 'txt';
-      appendClue(txt, w.text);
+      showClue(txt, w);
       const h = hintOf(w);
       if (h) { const hl = document.createElement('span'); hl.className = 'hl'; hl.textContent = hintText(h); txt.append(hl); }
       const len = document.createElement('span'); len.className = 'len'; len.textContent = `(${w.cells.length})`;
@@ -1165,7 +1588,11 @@ function renderClueBar(aw) {
   b.textContent = aw.num + aw.dir;
   const t = document.createElement('span');
   if (game.rebusAt != null) t.textContent = 'Rebus: type all the letters, then tap Rebus again.';
-  else if (aw.unlocked || aw.done) { appendClue(t, aw.text); if (aw.done) t.append('  ✓'); }
+  else if (aw.unlocked || aw.checked) {
+    showClue(t, aw);
+    if (aw.done) t.append('  ✓');
+    else if (aw.broken) t.append('  💀 wiped, type it in again');
+  }
   else t.textContent = `🔒 Clue locked. Fill it in from crossings to solve it early (${aw.cells.length} letters).`;
   const h = hintOf(aw);
   if (h) { const hl = document.createElement('span'); hl.className = 'hl'; hl.textContent = hintText(h); t.append(hl); }
@@ -1203,7 +1630,7 @@ function buildKeyboard() {
   rows.forEach((letters, r) => {
     const row = document.createElement('div');
     row.className = 'krow';
-    for (const ch of letters) row.append(makeKey(ch, ch));
+    for (const ch of letters) { const key = makeKey(ch, ch); key.dataset.home = ch; row.append(key); }
     if (r === 2) { row.prepend(makeKey('Rebus', 'REBUS', true)); row.append(makeKey('⌫', 'BACK', true)); }
     if (r === 1) row.append(makeKey('Sym', 'SYM', true));
     $('kbd').append(row);
@@ -1229,7 +1656,7 @@ function makeKey(label, k, wide) {
   b.className = 'key' + (wide ? ' wide' : '');
   b.dataset.k = k;
   b.textContent = label;
-  b.addEventListener('pointerdown', e => { e.preventDefault(); handleKey(k); });
+  b.addEventListener('pointerdown', e => { e.preventDefault(); handleKey(b.dataset.k); });
   return b;
 }
 

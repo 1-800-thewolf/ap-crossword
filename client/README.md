@@ -27,7 +27,9 @@ You can add `&password=...` if the room has one, but anyone with the link then s
 
 - **Servers:** works with rooms hosted on archipelago.gg. A server on someone's own PC usually only offers plain `ws://` connections, which browsers block from an `https://` page.
 - **Grid vs. clue cards:** you see the full grid when the game was generated with the grid-aware version of the Crossword apworld. With the original apworld, each clue appears as its own row of boxes instead.
-- **Saved progress:** your letters are saved in this browser only. Nothing is sent anywhere except to the Archipelago server you connect to.
+- **Saved progress:** your letters are saved in this browser only. DeathLink lives, wiped words and waiting traps are saved on the Archipelago server.
+- **Privacy:** nothing is sent anywhere except the Archipelago server you connect to. The one exception is the **language traps** (Spanish, German, French and so on), which send clue text (nothing else) to the free MyMemory translation service. Translations are cached in the browser.
+- **DeathLink and traps:** if the slot has them turned on, wrong full words cost ❤ lives, received DeathLinks wipe a solved word for you to retype, and traps (eight languages, Blackout, Scramble, Fog, Reverse) last a minute each. See the main README for details.
 - **Rebus squares:** tap **Rebus** (Esc on a keyboard) and type every letter, or just the first one.
 - **Symbol and blank squares:** tap **Sym** and type the symbol; leave a blank square empty.
 - **Accented letters** (`Ñ`, `É`...): type the plain letter.

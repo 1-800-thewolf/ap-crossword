@@ -41,6 +41,35 @@ https://1-800-thewolf.github.io/ap-crossword/?hostport=archipelago.gg:38281&name
 - **Notifications** pop up when items arrive, when new clues unlock, and when a clue you solve sends an item to someone ("Sent Hookshot → Alice"). If they get in the way, tick **Hide pop-up notifications** at the top of the Feed tab. Items sent and received still appear in the feed.
 - **Solved words turn green** from end to end.
 
+### DeathLink and traps
+
+These are on only if your host turned them on in your YAML.
+
+- **DeathLink lives:** the ❤ counter at the top. A word that's completely filled in and wrong flashes red and costs a life. That includes locked clues guessed from crossings.
+  - Typing the same wrong spelling again is free.
+  - One letter costs at most one life, even when it completes two wrong words at once.
+  - Changing a letter in a full word costs a life each time it makes a new wrong spelling. Retyping a whole word from its first square counts once, when you reach the end.
+- **Out of lives:** you send a DeathLink to everyone with DeathLink on, and your lives refill.
+- **When someone else dies:** one of your solved words is wiped (marked 💀).
+  - Type it in again to repair it. Its check stays sent and your blue Cross Letters stay put.
+  - Shared squares are emptied too, so solved crossings show a gap until you repair it.
+  - Wiped words don't stop you finishing the puzzle.
+- **Traps** each last one minute. The icons and seconds left show at the top.
+  - **Language traps** (Spanish, German, French, Latin, Greek, Irish Gaelic, Portuguese, Italian): clues in that language. If the translator can't be reached, clues go backwards instead.
+    - Only one language shows at a time. Another language trap waits in the queue and springs when the current one wears off.
+    - Half of your traps are language traps.
+  - **Blackout:** clues hidden.
+  - **Scramble:** keyboard keys swap places. On a computer the on-screen keyboard appears and physical letter keys stop typing, so you have to click the keys. Arrows and Backspace still work.
+  - **Fog:** your typed letters blur.
+  - **Reverse:** clues written backwards.
+- **Trap timing:**
+  - A trap that arrives while you're playing springs at once.
+  - If others are already waiting (🪤×N), it joins the end of the line.
+  - Traps that came in while you were away spring one at a time, 10 to 60 seconds apart.
+  - Timers pause while the page is in the background.
+- **TrapLink:** your own traps are also passed to other TrapLink games. Their Ice, Freeze, Fog, Darkness, Confusion, Blind and Reverse traps reach you as the matching crossword trap. Literature and Exposition traps become a random language trap. Other trap names are ignored.
+- **Saving:** lives, wiped words and waiting traps are saved on the server, so reloading or switching phones doesn't reset them.
+
 ### Feed and Hints
 
 Below the grid are three tabs: **Clues**, **Feed** and **Hints**.
@@ -83,6 +112,10 @@ Set up everything else the usual way. The crossword only adds a YAML.
      puzzle_source: any      # any, usa (easier), grdq (British), tny (medium-hard), beq (harder), tnym (minis), nyt / nytm (your NYT downloads), or a subfolder
      puzzle_size: daily      # mini, daily (15x15), big (Sunday-size), or any; not needed for tnym/nytm
      gimmick: false          # true forces a puzzle with symbol or blank squares; there are only ~20 (all NYT), so pair it with puzzle_source: nyt
+     death_link: false       # wrong answers cost lives; run out and you send a DeathLink
+     death_link_lives: 20    # wrong answers allowed per DeathLink
+     trap_link: false        # share traps with other TrapLink games
+     trap_percent: 10        # percent of Cross Letter items that become traps (0 for none)
    ```
 
    The same file works game after game, since each generation picks a fresh puzzle and records it in `library/played.json`. The spoiler log names the puzzle that was picked. To choose an exact puzzle instead, set `puz_file_path` to a `.puz` file, or run `tools/get_crossword.bat`, which bakes a puzzle into the YAML.

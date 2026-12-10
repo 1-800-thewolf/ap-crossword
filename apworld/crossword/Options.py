@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from Options import Choice, FreeText, PerGameCommonOptions, Range, TextChoice, Toggle
+from Options import Choice, DeathLink, FreeText, PerGameCommonOptions, Range, TextChoice, Toggle
 
 class FilePath(FreeText):
     """
@@ -162,6 +162,51 @@ class Gimmick(Toggle):
     display_name = "Gimmick Puzzle"
 
 
+class CrosswordDeathLink(DeathLink):
+    """
+    Wrong answers cost lives (see death_link_lives). Run out and everyone with DeathLink dies.
+    A word costs a life when it's completely filled in and wrong, and only for a spelling you
+    haven't tried on that clue before. One letter costs at most one life, even if it completes two words.
+    When someone else dies, one of your solved words is wiped and you have to type it in again.
+    Its check stays sent, and your Cross Letters (blue) stay put.
+    """
+
+
+class DeathLinkLives(Range):
+    """
+    Wrong answers you can give before you send a DeathLink. Lives refill after each DeathLink you send.
+    Only used with death_link on.
+    """
+    display_name = "Death Link Lives"
+    default = 20
+    range_start = 1
+    range_end = 999
+
+
+class TrapLink(Toggle):
+    """
+    Share traps with other TrapLink games. When you receive one of your own traps, other TrapLink
+    players get it too (in their game's version). When they receive a trap whose name the crossword
+    knows (Ice, Fog, Reverse, Confusion, Literature, Blind...), you get the matching crossword trap.
+    """
+    display_name = "Trap Link"
+
+
+class TrapPercent(Range):
+    """
+    Percent of Cross Letter items that become traps instead. Each trap lasts one minute.
+    Half are language traps, which put the clues in Spanish, German, French, Latin, Greek,
+    Irish Gaelic, Portuguese or Italian (one language at a time).
+    The other half are Blackout (clues hidden), Scramble (keyboard shuffled),
+    Fog (your typed letters blurred) and Reverse (clues written backwards).
+    The remaining Cross Letters still fill the whole grid between them.
+    """
+    display_name = "Trap Percent"
+    default = 10
+    range_start = 0
+    range_end = 100
+
+
 @dataclass
 class CrosswordOptions(PerGameCommonOptions):
     # Which puzzle: a random library puzzle by source/size, unless one of the two file options is set
@@ -182,3 +227,9 @@ class CrosswordOptions(PerGameCommonOptions):
     cross_letter_generation: CrossLetterGeneration
     # Can be over 100%
     cross_letter_alloc_percent: LetterAllocPercent
+
+    # Multiworld links (handled by the web client) and traps in the item pool
+    death_link: CrosswordDeathLink
+    death_link_lives: DeathLinkLives
+    trap_link: TrapLink
+    trap_percent: TrapPercent

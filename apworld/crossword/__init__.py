@@ -13,7 +13,7 @@ import settings
 from worlds.AutoWorld import WebWorld, World
 from worlds.crossword.Types import Clue, CrossLetter, ParsedPuz, SlotData
 
-from .Items import CrosswordItem, item_table
+from .Items import EFFECT_TRAPS, LANGUAGE_TRAPS, TRAP_NAMES, CrosswordItem, item_table
 from .Locations import MAX_N_CLUES, CrosswordLocation, get_location_id, location_table, get_location_name
 
 from .Options import CrosswordOptions
@@ -68,6 +68,7 @@ class CrosswordWorld(World):
     web = CrosswordWeb()
 
     item_name_to_id = {name: data.code for name, data in item_table.items()}
+    item_name_groups = {"Traps": set(TRAP_NAMES)}
 
     location_name_to_id = location_table
 
@@ -147,14 +148,32 @@ class CrosswordWorld(World):
 
         return n_clue_locations, n_cross_letter_locations
 
+    def get_n_traps(self):
+        # trap_percent of the Cross Letter items become traps
+        _, n_cross_letter_locations = self.get_reward_split()
+        return n_cross_letter_locations * self.options.trap_percent.value // 100
+
     def create_items(self):
         hope = 1
         vibes = get_vibes(hope, 7)
-        
+
         n_clue_locations, n_cross_letter_locations = self.get_reward_split()
+        n_traps = self.get_n_traps()
 
         self.multiworld.itempool += [self.create_item("Clue Unlock") for i in range (0 + vibes, n_clue_locations + vibes)]
-        self.multiworld.itempool += [self.create_item("Cross Letter") for i in range (0, n_cross_letter_locations)]
+        self.multiworld.itempool += [self.create_item("Cross Letter") for i in range (0, n_cross_letter_locations - n_traps)]
+        # Half the traps are language traps, half the other kinds; each half in equal shares
+        n_language = n_traps // 2 + (self.random.randint(0, 1) if n_traps % 2 else 0)
+        traps = self.even_share(LANGUAGE_TRAPS, n_language) + self.even_share(EFFECT_TRAPS, n_traps - n_language)
+        self.multiworld.itempool += [self.create_item(name) for name in traps]
+
+    def even_share(self, names, n):
+        # n items cycling through names; the remainder is picked at random
+        items = [names[i % len(names)] for i in range(n - n % len(names))]
+        return items + self.random.sample(names, n % len(names))
+
+    def get_filler_item_name(self) -> str:
+        return "Cross Letter"
 
 
 
@@ -167,11 +186,14 @@ class CrosswordWorld(World):
     def fill_slot_data(self):
         options: CrosswordOptions = self.options
         n_clue_locations, n_cross_letter_locations = self.get_reward_split()
+        n_cross_letter_items = n_cross_letter_locations - self.get_n_traps()
         n_clue_unlocks = get_perc(len(self.parsed_crossword.clues), options.clue_alloc_percent.value) - self.get_n_starting()
         n_cross_letter_unlocks = get_perc(len(self.parsed_crossword.cross_letters), options.cross_letter_alloc_percent.value)
 
         clues_per_reward = (n_clue_unlocks / n_clue_locations) + 0.01
-        cross_letters_per_reward = (n_cross_letter_unlocks / n_cross_letter_locations) + 0.01 if options.clue_item_fraction < 100 else 0
+        # Traps take some Cross Letter slots; the rest still share every letter between them
+        cross_letters_per_reward = (n_cross_letter_unlocks / n_cross_letter_items) + 0.01 \
+            if n_cross_letter_items > 0 and options.clue_item_fraction < 100 else 0
 
         slot_dataclass = SlotData(self.get_n_starting(), clues_per_reward, cross_letters_per_reward, self.parsed_crossword.clues, self.parsed_crossword.cross_letters)
 
@@ -181,6 +203,10 @@ class CrosswordWorld(World):
         slot_data = dataclasses.asdict(slot_dataclass, dict_factory=dictfactory)
         # Grid shape so web clients can draw the real puzzle (extra key, older clients ignore it)
         slot_data["grid"] = parse_grid_layout(self.puz_data)
+        # DeathLink / TrapLink are run by the web client
+        slot_data["death_link"] = bool(options.death_link.value)
+        slot_data["death_link_lives"] = options.death_link_lives.value
+        slot_data["trap_link"] = bool(options.trap_link.value)
         return slot_data
     
     def generate_output(self, output_directory: str) -> None:
