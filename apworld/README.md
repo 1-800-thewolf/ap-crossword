@@ -22,7 +22,10 @@ Two backward-compatible additions. Items, locations and logic are unchanged, and
 **3. DeathLink, TrapLink and traps.** New options: `death_link` (the standard AP option), `death_link_lives` (default 20), `trap_link` and `trap_percent` (default 10).
 - `trap_percent` turns that share of the Cross Letter items into twelve new trap items, ids 3-14 (classification `trap`).
   - Ids 3-7 are Spanish, Blackout, Scramble, Fog and Reverse Trap. Ids 8-14 are German, French, Latin, Greek, Gaelic, Portuguese and Italian Trap.
-  - Half the traps are the eight language traps and half are the other four. Each half comes in equal shares, and any remainder is picked at random.
+  - `trap_weights` (a dict of trap name to weight) sets the mix. Traps get slots in proportion to their weights, and leftover slots go to the largest remainders, with ties broken at random.
+    - A trap that's left out or set to 0 is removed. If every weight is 0, there are no traps.
+    - The default (languages 1, the others 2) makes half the traps language traps.
+  - Slot data gets `traps_allowed` (traps with weight above 0). The client ignores TrapLink traps not on that list.
   - New traps must be appended to `TRAP_NAMES`, because the web client knows the ids.
   - `cross_letters_per_reward` divides by the Cross Letters that remain, so collecting all of them still fills the grid.
   - The item group `Traps` covers all twelve.

@@ -13,7 +13,7 @@ import settings
 from worlds.AutoWorld import WebWorld, World
 from worlds.crossword.Types import Clue, CrossLetter, ParsedPuz, SlotData
 
-from .Items import EFFECT_TRAPS, LANGUAGE_TRAPS, TRAP_NAMES, CrosswordItem, item_table
+from .Items import TRAP_NAMES, CrosswordItem, item_table
 from .Locations import MAX_N_CLUES, CrosswordLocation, get_location_id, location_table, get_location_name
 
 from .Options import CrosswordOptions
@@ -149,7 +149,9 @@ class CrosswordWorld(World):
         return n_clue_locations, n_cross_letter_locations
 
     def get_n_traps(self):
-        # trap_percent of the Cross Letter items become traps
+        # trap_percent of the Cross Letter items become traps (none if trap_weights removes every trap)
+        if not any(self.trap_weights().values()):
+            return 0
         _, n_cross_letter_locations = self.get_reward_split()
         return n_cross_letter_locations * self.options.trap_percent.value // 100
 
@@ -162,15 +164,23 @@ class CrosswordWorld(World):
 
         self.multiworld.itempool += [self.create_item("Clue Unlock") for i in range (0 + vibes, n_clue_locations + vibes)]
         self.multiworld.itempool += [self.create_item("Cross Letter") for i in range (0, n_cross_letter_locations - n_traps)]
-        # Half the traps are language traps, half the other kinds; each half in equal shares
-        n_language = n_traps // 2 + (self.random.randint(0, 1) if n_traps % 2 else 0)
-        traps = self.even_share(LANGUAGE_TRAPS, n_language) + self.even_share(EFFECT_TRAPS, n_traps - n_language)
-        self.multiworld.itempool += [self.create_item(name) for name in traps]
+        self.multiworld.itempool += [self.create_item(name) for name in self.share_by_weight(self.trap_weights(), n_traps)]
 
-    def even_share(self, names, n):
-        # n items cycling through names; the remainder is picked at random
-        items = [names[i % len(names)] for i in range(n - n % len(names))]
-        return items + self.random.sample(names, n % len(names))
+    def trap_weights(self) -> dict:
+        return {name: self.options.trap_weights.value.get(name, 0) for name in TRAP_NAMES}
+
+    def share_by_weight(self, weights: dict, n: int) -> list:
+        # n traps in proportion to their weights; leftover slots go to the largest remainders,
+        # ties broken at random
+        total = sum(weights.values())
+        if not total or not n:
+            return []
+        exact = {name: n * w / total for name, w in weights.items() if w}
+        counts = {name: int(x) for name, x in exact.items()}
+        order = sorted(exact, key=lambda name: (exact[name] - counts[name], self.random.random()), reverse=True)
+        for name in order[:n - sum(counts.values())]:
+            counts[name] += 1
+        return [name for name, c in counts.items() for _ in range(c)]
 
     def get_filler_item_name(self) -> str:
         return "Cross Letter"
@@ -207,6 +217,8 @@ class CrosswordWorld(World):
         slot_data["death_link"] = bool(options.death_link.value)
         slot_data["death_link_lives"] = options.death_link_lives.value
         slot_data["trap_link"] = bool(options.trap_link.value)
+        # Traps this player opted out of (weight 0) are also ignored when they arrive over TrapLink
+        slot_data["traps_allowed"] = [name for name, w in self.trap_weights().items() if w > 0]
         return slot_data
     
     def generate_output(self, output_directory: str) -> None:

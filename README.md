@@ -57,7 +57,7 @@ These are on only if your host turned them on in your YAML.
 - **Traps** each last one minute. The icons and seconds left show at the top.
   - **Language traps** (Spanish, German, French, Latin, Greek, Irish Gaelic, Portuguese, Italian): clues in that language. If the translator can't be reached, clues go backwards instead.
     - Only one language shows at a time. Another language trap waits in the queue and springs when the current one wears off.
-    - Half of your traps are language traps.
+    - By default, half of your traps are language traps. The host can change the mix, or remove traps, with `trap_weights` in your YAML.
   - **Blackout:** clues hidden.
   - **Scramble:** keyboard keys swap places. On a computer the on-screen keyboard appears and physical letter keys stop typing, so you have to click the keys. Arrows and Backspace still work.
   - **Fog:** your typed letters blur.
@@ -116,7 +116,22 @@ Set up everything else the usual way. The crossword only adds a YAML.
      death_link_lives: 20    # wrong answers allowed per DeathLink
      trap_link: false        # share traps with other TrapLink games
      trap_percent: 10        # percent of Cross Letter items that become traps (0 for none)
+     trap_weights:           # how often each trap shows up; 0 (or leaving it out) removes it
+       Spanish Trap: 1
+       German Trap: 1
+       French Trap: 1
+       Latin Trap: 1
+       Greek Trap: 1
+       Gaelic Trap: 1
+       Portuguese Trap: 1
+       Italian Trap: 1
+       Blackout Trap: 2
+       Scramble Trap: 2
+       Fog Trap: 2
+       Reverse Trap: 2
    ```
+
+   For only Spanish traps, write `trap_weights: {Spanish Trap: 1}`. To drop French and Italian, set those two to 0. A trap set to 0 is also ignored when another game sends it over TrapLink.
 
    The same file works game after game, since each generation picks a fresh puzzle and records it in `library/played.json`. The spoiler log names the puzzle that was picked. To choose an exact puzzle instead, set `puz_file_path` to a `.puz` file, or run `tools/get_crossword.bat`, which bakes a puzzle into the YAML.
 3. **Generate** as usual, alongside everyone else's YAMLs.

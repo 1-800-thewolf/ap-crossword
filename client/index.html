@@ -990,8 +990,14 @@ function onBounced(pkt) {
     if (game.linkLoaded) wipeWord(); else game.pendingWipes = (game.pendingWipes || 0) + 1;
   }
   if (tags.includes('TrapLink') && game.sd.trap_link) {
+    // Traps the player turned off in trap_weights are ignored (older seeds don't say: all allowed)
+    const allowed = k => !game.sd.traps_allowed || game.sd.traps_allowed.includes(TRAPS[k].name);
     let kind = TRAP_LINK_MAP[String(d.trap_name || '').toLowerCase().replace(/\s*trap$/, '').trim()];
-    if (kind === 'language') kind = LANGUAGE_TRAPS[Math.floor(Math.random() * LANGUAGE_TRAPS.length)];
+    if (kind === 'language') {
+      const langs = LANGUAGE_TRAPS.filter(allowed);
+      kind = langs[Math.floor(Math.random() * langs.length)];
+    }
+    if (kind && !allowed(kind)) kind = null;
     if (kind && game.linkLoaded) {
       note(`🪤 TrapLink: ${d.trap_name} from ${d.source || 'someone'}`);
       enqueueTrap(kind, true);

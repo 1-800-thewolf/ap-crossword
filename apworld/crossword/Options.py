@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 
-from Options import Choice, DeathLink, FreeText, PerGameCommonOptions, Range, TextChoice, Toggle
+from Options import Choice, DeathLink, FreeText, OptionDict, PerGameCommonOptions, Range, TextChoice, Toggle
+
+from .Items import EFFECT_TRAPS, LANGUAGE_TRAPS, TRAP_NAMES
 
 class FilePath(FreeText):
     """
@@ -195,16 +197,36 @@ class TrapLink(Toggle):
 class TrapPercent(Range):
     """
     Percent of Cross Letter items that become traps instead. Each trap lasts one minute.
-    Half are language traps, which put the clues in Spanish, German, French, Latin, Greek,
-    Irish Gaelic, Portuguese or Italian (one language at a time).
-    The other half are Blackout (clues hidden), Scramble (keyboard shuffled),
-    Fog (your typed letters blurred) and Reverse (clues written backwards).
+    Language traps put the clues in Spanish, German, French, Latin, Greek, Irish Gaelic,
+    Portuguese or Italian (one language at a time). The others are Blackout (clues hidden),
+    Scramble (keyboard shuffled), Fog (your typed letters blurred) and Reverse (clues written backwards).
+    Which traps you get is set by trap_weights.
     The remaining Cross Letters still fill the whole grid between them.
     """
     display_name = "Trap Percent"
     default = 10
     range_start = 0
     range_end = 100
+
+
+class TrapWeights(OptionDict):
+    """
+    How often each trap shows up among your traps. 0 removes a trap; a trap you leave out counts as 0.
+    The default makes half your traps language traps and half the other four.
+    A trap set to 0 is also ignored when another game sends it to you over TrapLink.
+    Examples:
+      only Spanish:          trap_weights: {Spanish Trap: 1}
+      no French or Italian:  set French Trap and Italian Trap to 0
+    """
+    display_name = "Trap Weights"
+    valid_keys = TRAP_NAMES
+    default = {**{name: 1 for name in LANGUAGE_TRAPS}, **{name: 2 for name in EFFECT_TRAPS}}
+
+    def __init__(self, value):
+        bad = [f"{k}: {v}" for k, v in value.items() if not isinstance(v, int) or isinstance(v, bool) or v < 0]
+        if bad:
+            raise ValueError(f"trap_weights must be whole numbers of 0 or more, got {', '.join(bad)}")
+        super().__init__(value)
 
 
 @dataclass
@@ -233,3 +255,4 @@ class CrosswordOptions(PerGameCommonOptions):
     death_link_lives: DeathLinkLives
     trap_link: TrapLink
     trap_percent: TrapPercent
+    trap_weights: TrapWeights
