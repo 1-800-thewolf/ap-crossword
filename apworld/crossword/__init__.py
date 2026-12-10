@@ -94,7 +94,8 @@ class CrosswordWorld(World):
             source = str(options.puzzle_source.current_key)
             size = options.puzzle_size.current_key
             day = options.puzzle_day.current_key
-            path, self.library_pick = library.pick_puzzle(library_dir, source, size, self.random, day)
+            path, self.library_pick = library.pick_puzzle(library_dir, source, size, self.random, day,
+                                                          gimmick=bool(options.gimmick.value))
             data = path.read_bytes()
 
 
@@ -108,6 +109,10 @@ class CrosswordWorld(World):
 
         self.random.shuffle(self.parsed_crossword.clues)
         self.random.shuffle(self.parsed_crossword.cross_letters)
+        # Gimmick squares: a blank needs no reveal; symbols are the theme, so they come last
+        letters = [cl for cl in self.parsed_crossword.cross_letters if cl.value != ' ']
+        letters.sort(key=lambda cl: not cl.value.isalnum())
+        self.parsed_crossword = dataclasses.replace(self.parsed_crossword, cross_letters=letters)
 
     def create_regions(self):        
         menu = Region("Menu", self.player, self.multiworld)

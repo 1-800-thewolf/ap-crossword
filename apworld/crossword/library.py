@@ -54,9 +54,19 @@ def day_of(path: Path) -> str | None:
         return None
 
 
-def pick_puzzle(library: Path, source: str, size: str, rng, day: str = "any") -> tuple[Path, str]:
+def is_gimmick(path: Path) -> bool:
+    """True if the grid has a symbol or blank square (anything but letters, digits and black)."""
+    data = path.read_bytes()
+    width, height = data[0x2C], data[0x2D]
+    solution = data[0x34:0x34 + width * height].decode("latin-1")
+    return any(not (ch == "." or ch.isalnum()) for ch in solution)
+
+
+def pick_puzzle(library: Path, source: str, size: str, rng, day: str = "any",
+                gimmick: bool = False) -> tuple[Path, str]:
     """Return (path, path relative to the library) of a random unplayed puzzle.
-    A specific day replaces the size filter, since the day already decides the size."""
+    A specific day replaces the size filter, since the day already decides the size.
+    gimmick: only puzzles with symbol or blank squares."""
     if not library.is_dir():
         raise FileNotFoundError(f"Crossword library folder not found: {library}. "
                                 f"Set crossword_options.library_path in host.yaml.")
@@ -70,15 +80,21 @@ def pick_puzzle(library: Path, source: str, size: str, rng, day: str = "any") ->
                 if p.relative_to(library).as_posix() not in played and (day == "any" or day_of(p) == day)]
     # Shuffle, then read sizes only until one fits; opening thousands of files up front is slow
     rng.shuffle(unplayed)
-    path = next((p for p in unplayed if lo <= width_of(p) <= hi), None)
+    path = next((p for p in unplayed if lo <= width_of(p) <= hi and (not gimmick or is_gimmick(p))), None)
     if path is None:
         total = sum(1 for folder in folders for p in folder.glob("*.puz")
-                    if lo <= width_of(p) <= hi and (day == "any" or day_of(p) == day))
+                    if lo <= width_of(p) <= hi and (day == "any" or day_of(p) == day)
+                    and (not gimmick or is_gimmick(p)))
         what = f"{day.capitalize()} puzzles from '{source}'" if day != "any" else f"'{size}' puzzles from '{source}'"
+        if gimmick:
+            what = "gimmick " + what
         why = (f"All {total} {what} have been played (see {PLAYED_FILE})." if total else
                f"The library has no {what}. Available folders: "
                f"{', '.join(d.name for d in sorted(library.iterdir()) if d.is_dir()) or 'none'}.")
-        if source in PRIVATE_SOURCES:
+        if gimmick:
+            how = ("Gimmick puzzles are rare (all of them NYT so far): try puzzle_source: nyt with "
+                   "puzzle_size/puzzle_day set to any, or turn gimmick off.")
+        elif source in PRIVATE_SOURCES:
             how = (f"Download more with get_crossword.bat {source} --date YYYY-MM-DD..YYYY-MM-DD --keep, "
                    f"or change puzzle_source/puzzle_day in the YAML.")
         else:

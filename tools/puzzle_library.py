@@ -53,6 +53,9 @@ GUARDIAN_QUICK_OLDEST = 9000   # numbered archive; #10,000 was 2002
 
 # ---------- validation ----------
 
+GIMMICK_CHARS = set(" -/,#!?*=:;()&'\"+@$%")
+
+
 def check_puz(data: bytes) -> str | None:
     """Return why a .puz can't be played in the Crossword world, or None if it's fine."""
     if len(data) < 0x34 or data[2:14] != b"ACROSS&DOWN\0":
@@ -62,7 +65,8 @@ def check_puz(data: bytes) -> str | None:
     if not (3 <= width <= 30 and 3 <= height <= 30):
         return f"odd size {width}x{height}"
     solution = data[0x34:0x34 + width * height].decode("latin-1")
-    if any(not (ch == "." or ch.isalnum()) for ch in solution):
+    # Gimmick squares (symbols like - / : or a blank) are typed in like letters
+    if any(not (ch == "." or ch.isalnum() or ch in GIMMICK_CHARS) for ch in solution):
         return "unusual grid (diagramless or special squares)"
     # Same numbering rule as the apworld's puz_parser: every word needs exactly one clue
     open_ = lambda r, c: 0 <= r < height and 0 <= c < width and solution[r * width + c] != "."
@@ -90,10 +94,11 @@ def save_if_playable(data: bytes, path: Path) -> bool:
     return True
 
 
-def save_private(data: bytes, source: str, date: str) -> Path | None:
-    """Keep a subscription download (nyt, nytm) in the library. None if unplayable."""
+def save_private(data: bytes, source: str, date: str, replace: bool = False) -> Path | None:
+    """Keep a subscription download (nyt, nytm) in the library. None if unplayable.
+    replace: overwrite a saved copy (a fresh download, e.g. with clue formatting)."""
     path = LIBRARY / source / f"{source}-{date}.puz"
-    if path.exists():
+    if path.exists() and not replace:
         return path
     return path if save_if_playable(data, path) else None
 
@@ -122,6 +127,8 @@ def stock(source: str, count: int | None):
               f" with get_crossword.py {source} --date YYYY-MM-DD --keep")
         return
     _add_request_timeouts()
+    import clue_format
+    clue_format.install()   # keep italics and other clue formatting
     puzzles = {"beq": _stock_beq, "grdq": _stock_guardian_quick}.get(source, lambda: _stock_by_date(source))()
     print(f"Stocking {SOURCES[source]} ({'all' if count is None else count} new puzzles). Ctrl+C stops safely.")
     got = 0

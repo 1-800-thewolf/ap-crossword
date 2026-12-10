@@ -13,6 +13,8 @@ Run with no arguments for a menu, or e.g.:
     get_crossword.py nyt --date 2024-05-01    NYT (needs subscription login)
     get_crossword.py nyt --date 2024-05-01..2024-05-07 --keep
                                               add up to a week of NYT to library/nyt, no YAML
+    get_crossword.py nyt --date 2019-07-11 --refresh
+                                              download a saved NYT puzzle again (e.g. for clue italics)
     get_crossword.py random --from nyt        play one of your saved NYT puzzles
     get_crossword.py random --from nyt --day monday
     get_crossword.py --nyt-login              store your NYT-S cookie
@@ -24,15 +26,13 @@ import argparse
 import base64
 import datetime
 import json
-import os
-import shutil
-import subprocess
 import sys
 import tempfile
 import time
 import zlib
 from pathlib import Path
 
+import clue_format
 import puzzle_library
 
 HERE = Path(__file__).resolve().parent
@@ -72,9 +72,9 @@ def parse_dates(text: str | None) -> list[str | None]:
     return [(start + datetime.timedelta(d)).isoformat() for d in range(days)]
 
 
-def keep_nyt(source: str, puz: Path, date: str) -> Path:
+def keep_nyt(source: str, puz: Path, date: str, replace: bool = False) -> Path:
     """Copy an NYT download into the private library; returns the path to play from."""
-    saved = puzzle_library.save_private(puz.read_bytes(), source, date)
+    saved = puzzle_library.save_private(puz.read_bytes(), source, date, replace)
     if saved:
         print(f"  Saved to library/{source}/{saved.name}")
     return saved or puz
@@ -91,22 +91,21 @@ def save_settings(settings: dict):
     SETTINGS_FILE.write_text(json.dumps(settings, indent=2))
 
 
-def xword_dl_cmd() -> list[str]:
-    exe = shutil.which("xword-dl", path=str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
-    if not exe:
-        sys.exit("xword-dl is not installed. Run get_crossword.bat, or: pip install xword-dl")
-    return [exe]
-
-
 def download(source: str, date: str | None, exit_on_fail: bool = True) -> Path | None:
+    try:
+        from xword_dl import by_keyword
+    except ImportError:
+        sys.exit("xword-dl is not installed. Run get_crossword.bat, or: pip install xword-dl")
+    clue_format.install()   # keep italics and other clue formatting
     out = Path(tempfile.mkdtemp()) / "puzzle.puz"
-    cmd = xword_dl_cmd() + [source, "-o", str(out)]
-    if date:
-        cmd += ["--date", date]
     print(f"Downloading {NYT_SOURCES.get(source) or FREE_SOURCES.get(source) or source}"
           f"{' for ' + date if date else ''}...", flush=True)
-    result = subprocess.run(cmd)
-    if result.returncode != 0 or not out.exists():
+    try:
+        puzzle, _ = by_keyword(source, **({"date": date} if date else {}))
+        puzzle.save(str(out))
+    except Exception as e:
+        print(f"  {e}")
+    if not out.exists():
         if source in NYT_SOURCES:
             print("\nNYT download failed. NYT needs your subscription login. Run this tool's"
                   " 'Set up NYT login' option (or --nyt-login) and paste your NYT-S cookie.")
@@ -127,7 +126,9 @@ def download_free_mini() -> tuple[Path, str]:
     res.raise_for_status()
     # Reuse xword-dl's NYT JSON -> .puz conversion (handles circles and rebus squares)
     data = res.json()
+    clue_format.install()
     puzzle = NewYorkTimesDownloader.parse_xword(types.SimpleNamespace(date=None), data)
+    puzzle.clues = [clue_format.clean_clue(c) for c in puzzle.clues]
     out = Path(tempfile.mkdtemp()) / "puzzle.puz"
     puzzle.save(str(out))
     # NYT posts the next day's Mini the evening before, so use its own date
@@ -267,6 +268,8 @@ def main():
                         help="random | stock [usa beq] | an xword-dl source (nytm, uni, usa, ...) | a .puz path")
     parser.add_argument("--date", help="puzzle date, e.g. 2024-05-01 (NYT: a range like 2024-05-01..2024-05-07)")
     parser.add_argument("--keep", action="store_true", help="NYT: only save to library/nyt or nytm, no YAML")
+    parser.add_argument("--refresh", action="store_true",
+                        help="NYT: like --keep, but download again over saved puzzles (picks up clue italics)")
     parser.add_argument("--name", help="Archipelago slot name for the YAML")
     parser.add_argument("--players-dir", help="where to write the YAML (default: Archipelago Players folder)")
     parser.add_argument("--nyt-login", action="store_true", help="store your NYT-S cookie for NYT downloads")
@@ -295,6 +298,7 @@ def main():
 
     source = args.what[0]
     dates = parse_dates(args.date) if source in NYT_SOURCES else [args.date]
+    args.keep = args.keep or args.refresh
     if len(dates) > 1 and not args.keep:
         sys.exit("A date range only works with --keep (save to library, no YAML).")
     if args.keep:
@@ -309,7 +313,7 @@ def main():
             else:
                 puz = download(source, date, exit_on_fail=False)
             if puz:
-                saved += keep_nyt(source, puz, date or datetime.date.today().isoformat()).is_relative_to(
+                saved += keep_nyt(source, puz, date or datetime.date.today().isoformat(), args.refresh).is_relative_to(
                     puzzle_library.LIBRARY)
         print(f"\nSaved {saved} of {len(dates)}. Library: {puzzle_library.summary()}")
         print(f"Play one with: get_crossword.py random --from {source}")

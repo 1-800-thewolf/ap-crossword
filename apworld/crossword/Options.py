@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from Options import Choice, FreeText, PerGameCommonOptions, Range, TextChoice
+from Options import Choice, FreeText, PerGameCommonOptions, Range, TextChoice, Toggle
 
 class FilePath(FreeText):
     """
@@ -152,12 +152,23 @@ class PuzzleDay(Choice):
     default = 0
 
 
+class Gimmick(Toggle):
+    """
+    Force a gimmick puzzle: one with symbols (like - / : or &) or blank squares in the grid,
+    typed with the Sym key. Works with puzzle_source, puzzle_size and puzzle_day.
+    There are very few gimmick puzzles (about 20, all NYT so far), so use puzzle_source: nyt
+    and keep the other filters loose, or generation may find none left.
+    """
+    display_name = "Gimmick Puzzle"
+
+
 @dataclass
 class CrosswordOptions(PerGameCommonOptions):
     # Which puzzle: a random library puzzle by source/size, unless one of the two file options is set
     puzzle_source: PuzzleSource
     puzzle_size: PuzzleSize
     puzzle_day: PuzzleDay
+    gimmick: Gimmick
     puz_file_path: FilePath
     puz_file_contents: Base64FileContents
 

@@ -51,7 +51,10 @@ Below the grid are three tabs: **Clues**, **Feed** and **Hints**.
   - **Your items elsewhere:** where your Clue Unlocks and Cross Letters are in other players' games.
 - On the grid, a **corner flag** marks the first square of every hinted clue (pink for priority hints), and the clue bar shows what the clue holds.
 - **Rebus squares** (several letters in one square): tap **Rebus** (or press Esc on a keyboard), type all the letters, then tap it again. Typing just the first letter also counts. Once solved, the square shows the full rebus.
-- On a computer, a physical keyboard works too: letters, Backspace, arrow keys, Tab for the next clue, Space to switch direction.
+- **Gimmick squares** (some NYT puzzles put a symbol like `-`, `/` or `:` in a square, or leave one blank): tap **Sym** for a row of symbols and type it like a letter. A blank square counts as right when it's left empty: tap **Blank**, press Space, or just skip it. Cross Letters only reveal symbol squares after every letter square.
+- **Accented letters** (like `Ñ` or `É`): type the plain letter (`N`, `E`).
+- **Clue formatting:** italics, bold, underline, strikethrough, superscript and subscript show as in the paper (some Thursday tricks depend on them), and NYT's gray shaded squares are shaded rather than circled.
+- On a computer, a physical keyboard works too: letters, symbols, Backspace, arrow keys (an arrow across/down also switches direction), Tab for the next clue, Space to leave a square empty and move on.
 
 ### Signal drops and closed tabs
 
@@ -79,6 +82,7 @@ Set up everything else the usual way. The crossword only adds a YAML.
    Crossword:
      puzzle_source: any      # any, usa (easier), grdq (British), tny (medium-hard), beq (harder), tnym (minis), nyt / nytm (your NYT downloads), or a subfolder
      puzzle_size: daily      # mini, daily (15x15), big (Sunday-size), or any; not needed for tnym/nytm
+     gimmick: false          # true forces a puzzle with symbol or blank squares; there are only ~20 (all NYT), so pair it with puzzle_source: nyt
    ```
 
    The same file works game after game, since each generation picks a fresh puzzle and records it in `library/played.json`. The spoiler log names the puzzle that was picked. To choose an exact puzzle instead, set `puz_file_path` to a `.puz` file, or run `tools/get_crossword.bat`, which bakes a puzzle into the YAML.
@@ -111,7 +115,7 @@ Without that entry, it looks in `crossword_library` inside the Archipelago folde
 
 Only sources whose `robots.txt` allows automated downloads are used. Puzzles stay on your PC and aren't committed to this repo. The tool can also grab today's free NYT Mini (`nytm`), today's puzzle from other outlets (e.g. `uni`), or NYT puzzles if you have a subscription. It needs Python 3.10–3.13 and uses `uv` if it's installed.
 
-**Your own NYT puzzles:** NYT downloads (menu option 6) are saved to `library/nyt` and `library/nytm`, which git ignores. To save some without playing yet, use `get_crossword.py nyt --date 2024-05-01..2024-05-07 --keep` (up to a week at a time, spaced out). Then play one with `puzzle_source: nyt` or `get_crossword.py random --from nyt`. These folders are never bulk-stocked and `any` never picks them, so NYT puzzles don't end up in shared games by accident. Host those games on your own PC rather than archipelago.gg so the puzzle stays on this computer.
+**Your own NYT puzzles:** NYT downloads (menu option 6) are saved to `library/nyt` and `library/nytm`, which git ignores. To save some without playing yet, use `get_crossword.py nyt --date 2024-05-01..2024-05-07 --keep` (up to a week at a time, spaced out). Then play one with `puzzle_source: nyt` or `get_crossword.py random --from nyt`. These folders are never bulk-stocked and `any` never picks them, so NYT puzzles don't end up in shared games by accident. Host those games on your own PC rather than archipelago.gg so the puzzle stays on this computer. Puzzles saved before 2026-12-10 lost their clue italics and show shaded squares as circles; `--refresh` in place of `--keep` downloads the same dates again with both.
 
 ### Hosting on your own PC
 

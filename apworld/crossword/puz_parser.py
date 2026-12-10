@@ -6,7 +6,8 @@ def parse_grid_layout(data: bytes) -> dict:
     Grid shape of a .puz file, without the solution letters.
 
     Returns a dict with width, height, layout (one string per row, '#' = black square,
-    '-' = letter square), circles (indices of circled squares) and title/author.
+    '-' = letter square), circles and shaded (indices of circled / gray squares), rebus
+    and title/author.
     """
     width = data[0x2C]
     height = data[0x2D]
@@ -18,19 +19,43 @@ def parse_grid_layout(data: bytes) -> dict:
     strings_offset = 0x34 + 2 * grid_size
     title, author = (s.decode('latin-1') for s in data[strings_offset:].split(b'\0', 2)[:2])
 
-    # GEXT extension holds per-square markup; 0x80 marks a circled square
-    circles = []
-    gext = data.find(b'GEXT', strings_offset)
-    if gext != -1:
-        markup = data[gext + 8:gext + 8 + grid_size]
-        circles = [i for i, flags in enumerate(markup) if flags & 0x80]
+    sections = parse_sections(data, strings_offset)
+    # GEXT holds per-square markup; 0x80 marks a circled square. Our NYT downloads add SHAD
+    # (1 = gray shaded square); those squares are also circled for apps that don't know SHAD.
+    markup = sections.get(b'GEXT', b'')[:grid_size]
+    shaded_flags = sections.get(b'SHAD', b'')[:grid_size]
+    shaded = [i for i, flag in enumerate(shaded_flags) if flag]
+    circles = [i for i, flags in enumerate(markup) if flags & 0x80 and i not in set(shaded)]
 
-    return {"width": width, "height": height, "layout": layout, "circles": circles,
-            "rebus": parse_rebus(data, strings_offset, grid_size),
+    return {"width": width, "height": height, "layout": layout, "circles": circles, "shaded": shaded,
+            "rebus": parse_rebus(sections, grid_size),
             "title": title, "author": author}
 
 
-def parse_rebus(data: bytes, strings_offset: int, grid_size: int) -> dict[int, str]:
+def parse_sections(data: bytes, strings_offset: int) -> dict[bytes, bytes]:
+    """
+    The extra sections after a .puz's strings ({b'GEXT': data, ...}). Each is a 4-byte name,
+    2-byte length, 2-byte checksum, the data and a 0. Walking them, rather than searching for
+    a name, can't be fooled by clue text like "SHAD".
+    """
+    n_clues = int.from_bytes(data[0x2E:0x30], 'little')
+    pos = strings_offset
+    for _ in range(3 + n_clues + 1):   # title, author, copyright, clues, notes
+        end = data.find(b'\0', pos)
+        if end == -1:
+            return {}
+        pos = end + 1
+    sections = {}
+    while pos + 8 <= len(data):
+        name, length = data[pos:pos + 4], int.from_bytes(data[pos + 4:pos + 6], 'little')
+        if not name.isalpha() or pos + 8 + length > len(data):
+            break
+        sections[name] = data[pos + 8:pos + 8 + length]
+        pos += 8 + length + 1
+    return sections
+
+
+def parse_rebus(sections: dict[bytes, bytes], grid_size: int) -> dict[int, str]:
     """
     Squares holding more than one letter, as {square index: full answer, e.g. "HEART"}.
 
@@ -38,17 +63,15 @@ def parse_rebus(data: bytes, strings_offset: int, grid_size: int) -> dict[int, s
     reads like " 0:HEART; 1:CLUB;". The solution grid and clue answers keep only the first
     letter, so everything else (items, cross letters, older clients) works unchanged.
     """
-    grbs = data.find(b'GRBS', strings_offset)
-    rtbl = data.find(b'RTBL', strings_offset)
-    if grbs == -1 or rtbl == -1:
+    if b'GRBS' not in sections or b'RTBL' not in sections:
         return {}
-    length = int.from_bytes(data[rtbl + 4:rtbl + 6], 'little')
     table = {}
-    for entry in data[rtbl + 8:rtbl + 8 + length].decode('latin-1').split(';'):
+    for entry in sections[b'RTBL'].decode('latin-1').split(';'):
         key, sep, value = entry.partition(':')
+        value = value.strip().upper()
         if sep and key.strip().isdigit() and value:
-            table[int(key)] = value.upper()
-    squares = data[grbs + 8:grbs + 8 + grid_size]
+            table[int(key)] = value
+    squares = sections[b'GRBS'][:grid_size]
     return {i: table[v - 1] for i, v in enumerate(squares) if v and v - 1 in table}
 
 
@@ -71,7 +94,8 @@ def parse_puz(data: bytes) -> tuple[dict[ClueId, ClueInfo], list[tuple[str, list
     # Parse solution grid (starts at offset 0x34 = 52)
     grid_size = width * height
     solution_offset = 0x34
-    solution = data[solution_offset:solution_offset + grid_size].decode('ascii')
+    # latin-1: some grids have accented letters like Ñ (the client accepts the plain letter too)
+    solution = data[solution_offset:solution_offset + grid_size].decode('latin-1')
 
     # Skip player state grid (same size as solution)
     strings_offset = solution_offset + 2 * grid_size
@@ -92,22 +116,14 @@ def parse_puz(data: bytes) -> tuple[dict[ClueId, ClueInfo], list[tuple[str, list
     author, strings_offset = read_string(strings_offset)
     copyright_text, strings_offset = read_string(strings_offset)
 
-    # Read all clues
+    # Read exactly as many clue strings as the header says (an empty clue is still a clue)
+    n_header = int.from_bytes(data[0x2E:0x30], 'little')
     clue_strings = []
-    while strings_offset < len(data):
-        # Check if we've hit extension sections (they start with specific markers)
-        if strings_offset + 8 <= len(data):
-            # Extensions have format: title (4 bytes), length (2 bytes), checksum (2 bytes)
-            potential_ext = data[strings_offset:strings_offset + 4]
-            if potential_ext in [b'GEXT', b'LTIM', b'GRBS', b'RTBL', b'RUSR']:
-                break
-
-        try:
-            clue, strings_offset = read_string(strings_offset)
-            if clue:  # Only add non-empty clues
-                clue_strings.append(clue)
-        except:
+    for _ in range(n_header):
+        if strings_offset >= len(data):
             break
+        clue, strings_offset = read_string(strings_offset)
+        clue_strings.append(clue)
 
     # Build grid numbering and clue mapping
     # Create grid as 2D array for easier navigation
@@ -174,6 +190,11 @@ def parse_puz(data: bytes) -> tuple[dict[ClueId, ClueInfo], list[tuple[str, list
                         answer += grid[r][col]
                         r += 1
                     number_info[num]['down'] = answer
+
+    # A mismatch (e.g. a zigzag entry) would silently pair clues with the wrong answers
+    n_words = sum((info['across'] is not None) + (info['down'] is not None) for info in number_info.values())
+    if n_header != n_words or len(clue_strings) < n_words:
+        raise ValueError(f"This .puz has {n_header} clues for {n_words} words; it can't be played")
 
     # Now match clues to answers in order
     clue_idx = 0

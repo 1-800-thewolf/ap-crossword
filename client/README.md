@@ -28,4 +28,8 @@ You can add `&password=...` if the room has one, but anyone with the link then s
 - **Servers:** works with rooms hosted on archipelago.gg. A server on someone's own PC usually only offers plain `ws://` connections, which browsers block from an `https://` page.
 - **Grid vs. clue cards:** you see the full grid when the game was generated with the grid-aware version of the Crossword apworld. With the original apworld, each clue appears as its own row of boxes instead.
 - **Saved progress:** your letters are saved in this browser only. Nothing is sent anywhere except to the Archipelago server you connect to.
-- **Rebus squares:** type the first letter only.
+- **Rebus squares:** tap **Rebus** (Esc on a keyboard) and type every letter, or just the first one.
+- **Symbol and blank squares:** tap **Sym** and type the symbol; leave a blank square empty.
+- **Accented letters** (`Ñ`, `É`...): type the plain letter.
+- **Clue formatting:** italics, bold, underline, strikethrough, superscript and subscript are shown; any other markup appears as plain text.
+- **Shaded squares:** NYT's gray squares are shaded (from the `shaded` list in the grid slot data); circled squares stay circled.
