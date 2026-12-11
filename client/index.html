@@ -191,6 +191,8 @@ header .traps { font-size: 13px; white-space: nowrap; font-variant-numeric: tabu
 /* Fog Trap: typed letters blur; the clue number stays readable */
 .cell.fog { color: transparent; text-shadow: 0 0 calc(var(--cell) * .2) rgba(0, 0, 0, .85); }
 .cell.fog .n { color: #121212; text-shadow: none; }
+/* a DeathLink-wiped square: red slash, gone once the word is right again */
+.cell.killed { background-image: linear-gradient(to top right, transparent calc(50% - var(--cell) * .045), var(--err) calc(50% - var(--cell) * .045), var(--err) calc(50% + var(--cell) * .045), transparent calc(50% + var(--cell) * .045)); }
 .clue.broken .txt::after { content: "  💀"; }
 
 @media (min-width: 900px) {
@@ -869,6 +871,7 @@ function recompute() {
     cell.reveal = g.revealed.has(cell.i);
     cell.solved = ws.some(w => w.done) && !ws.some(w => w.broken);   // a wiped word empties shared squares too
     cell.fixed = cell.reveal || cell.solved;
+    cell.killed = !cell.reveal && ws.some(w => w.broken);   // slashed until the word is repaired
     cell.open = ws.some(w => w.unlocked);
     // Locked squares can be typed too: solving a clue you haven't unlocked is allowed (out of logic)
     cell.editable = !cell.fixed;
@@ -1503,6 +1506,7 @@ function render() {
       if (inWord.has(cell.i)) cls.push('inword');
       if (cell.i === g.sel) cls.push('sel');
       if (cell.i === g.rebusAt) cls.push('rebusing');
+      if (cell.killed) cls.push('killed');
       if (g.flash?.has(cell.i)) cls.push('wrong');
       if (g.link.active.fog && !cell.fixed && g.entries[cell.i]) cls.push('fog');
       const text = cell.fixed && cell.sol === ' ' ? '␣' : letterAt(cell);   // a solved blank square
