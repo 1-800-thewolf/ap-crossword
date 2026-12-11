@@ -5,7 +5,7 @@ Upstream: https://github.com/jm771/apworld_crossword (`worlds/crossword`), under
 
 ## What this fork changes
 
-Two backward-compatible additions. Items, locations and logic are unchanged, and YAMLs written for the original still work.
+A few backward-compatible additions. Items, locations and logic are unchanged, and YAMLs written for the original still work.
 
 **1. Grid layout in slot data.** Slot data gets an extra `grid` key, so web clients can draw the real puzzle.
 - `puz_parser.parse_grid_layout()` reads the grid's width, height, black squares, circled squares, title and author from the `.puz`. It does **not** include solution letters.
@@ -31,6 +31,13 @@ Two backward-compatible additions. Items, locations and logic are unchanged, and
   - The item group `Traps` covers all twelve.
 - Slot data gets `death_link`, `death_link_lives` and `trap_link`. The web client does the rest: it joins the DeathLink/TrapLink tags, counts lives, wipes words, and runs the trap queue.
 - With `trap_percent: 0` and both links off, the item pool is the same as before.
+
+**4. Cross Letter taper.** New option `cross_letter_taper` (default on).
+- Each square goes into `cross_letters` once (crossed squares used to be listed once per word).
+- Slot data gets `cross_letter_schedule`: how many letters are revealed in all after each Cross Letter item. It's a straight-line ramp from big down to 1 per item that adds up to the `cross_letter_alloc_percent` total.
+  - With 1 letter per item or fewer, it's flat.
+  - The web client gives items past the end of the list 1 letter each. Clients that don't know the key use `cross_letters_per_reward`, which is still sent.
+- The web client picks the squares itself, in either mode: the first square in `cross_letters` order that doesn't finish a word, preferring empty squares but taking a typed or solved one before finishing a word. A finished word sends a check that can bring another Cross Letter, so this stops the chain that used to solve the end of a solo seed. Symbol squares come last. Picks are saved in the slot's data storage, so they never move.
 
 ## Build
 

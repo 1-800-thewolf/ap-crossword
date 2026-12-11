@@ -11,7 +11,7 @@ The Crossword world turns a real crossword puzzle into an Archipelago game:
 - **Locations = clues.** Every clue you solve is a check, and it can send an item to anyone in the multiworld.
 - **Items = help for your puzzle.** Two kinds are shuffled into the multiworld, so other players find most of them in their games:
   - **Clue Unlock:** reveals more clues. You start with about 10% of the clues visible.
-  - **Cross Letter:** fills in letters on the grid (shown in blue).
+  - **Cross Letter:** fills in letters on the grid (shown in blue). The first ones fill several squares each, and they shrink to 1 square each by the end. They avoid squares that would finish a word while any other square is left (even a square you've already solved), so they help without setting off a chain that solves the rest of the puzzle for you.
 - **Goal:** solve every clue.
 
 You'll usually run out of open clues and wait on your friends' progress, the same way a locked area in any other Archipelago game waits on items.
@@ -115,6 +115,7 @@ Set up everything else the usual way. The crossword only adds a YAML.
      death_link: false       # wrong answers cost lives; run out and you send a DeathLink
      death_link_lives: 20    # wrong answers allowed per DeathLink
      trap_link: false        # share traps with other TrapLink games
+     cross_letter_taper: true # Cross Letters start big and shrink to 1 square each; false = the same amount every time
      trap_percent: 10        # percent of Cross Letter items that become traps (0 for none)
      trap_weights:           # how often each trap shows up; 0 (or leaving it out) removes it
        Spanish Trap: 1

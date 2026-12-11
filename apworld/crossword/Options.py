@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from Options import Choice, DeathLink, FreeText, OptionDict, PerGameCommonOptions, Range, TextChoice, Toggle
+from Options import Choice, DeathLink, DefaultOnToggle, FreeText, OptionDict, PerGameCommonOptions, Range, TextChoice, Toggle
 
 from .Items import EFFECT_TRAPS, LANGUAGE_TRAPS, TRAP_NAMES
 
@@ -27,6 +27,7 @@ class LetterAllocPercent(Range):
     they can reveal (see cross_letter_generation).
     100: with every Cross Letter collected, every square is filled in.
     Lower means more solving yourself; 0 makes Cross Letters do nothing. Over 100 fills the grid sooner.
+    With cross_letter_taper on, this total is spread from big early reveals down to 1 square each.
     """
     display_name = "Cross Letter Allocation Percent"
     default = 100
@@ -87,6 +88,19 @@ class CrossLetterGeneration(Choice):
     option_in_puzzle = 0
     option_all = 1
     default = 0
+
+
+class CrossLetterTaper(DefaultOnToggle):
+    """
+    Cross Letters start big and shrink as you collect them, down to 1 square each for the last
+    ones. Together they still fill the total set by cross_letter_alloc_percent.
+    Example: a 15x15 daily with default options starts at about 6 squares per Cross Letter.
+    Off: every Cross Letter reveals the same amount.
+    Either way, Cross Letters avoid squares that would finish a word while any other square is
+    left, even one you've already solved. A finished word sends its check, which could bring
+    another Cross Letter, so late in the game they used to set off a chain that solved the rest.
+    """
+    display_name = "Cross Letter Taper"
 
 
 class PuzzleSource(TextChoice):
@@ -250,6 +264,7 @@ class CrosswordOptions(PerGameCommonOptions):
     cross_letter_generation: CrossLetterGeneration
     # Can be over 100%
     cross_letter_alloc_percent: LetterAllocPercent
+    cross_letter_taper: CrossLetterTaper
 
     # Multiworld links (handled by the web client) and traps in the item pool
     death_link: CrosswordDeathLink

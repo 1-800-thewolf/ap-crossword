@@ -851,13 +851,6 @@ function recompute() {
   const nVisible = Math.min(g.clues.length,
     sd.n_starting_clues + Math.floor(countItems(ITEM_CLUE_UNLOCK) * sd.clues_per_reward + 1e-9));
   g.unlocked = new Set(g.clues.slice(0, nVisible).map(c => c.key));
-  const nLetters = Math.min(sd.cross_letters.length,
-    Math.floor(countItems(ITEM_CROSS_LETTER) * sd.cross_letters_per_reward + 1e-9));
-  g.revealed = new Set();
-  for (const cl of sd.cross_letters.slice(0, nLetters)) {
-    const w = g.words.get(clueKey(cl.clue_id.direction, cl.clue_id.number));
-    if (w && w.cells[cl.index] != null) g.revealed.add(w.cells[cl.index]);
-  }
   for (const w of g.words.values()) {
     w.unlocked = !w.hasClue || g.unlocked.has(w.key);
     // A wiped (DeathLink) word keeps its check but has to be typed in again
@@ -868,14 +861,81 @@ function recompute() {
   for (const cell of g.cells) {
     if (cell.black) continue;
     const ws = wordsOf(cell);
-    cell.reveal = g.revealed.has(cell.i);
     cell.solved = ws.some(w => w.done) && !ws.some(w => w.broken);   // a wiped word empties shared squares too
+  }
+  // Revealed squares are saved and only ever added to, so a reveal never moves.
+  // A game from before reveals were saved keeps the squares it already showed.
+  const L = g.link, target = crossLetterTarget(g);
+  if (!Array.isArray(L.revealed) && g.linkLoaded) {
+    L.revealed = g.crossOrder.slice(0, target);
+    saveLink();
+  }
+  g.revealed = new Set(Array.isArray(L.revealed) ? L.revealed : g.crossOrder.slice(0, target));
+  for (const cell of g.cells) if (!cell.black) cell.fixed = g.revealed.has(cell.i) || cell.solved;
+  // New Cross Letters pick their squares now (once the saved list is read, so they don't clash with it)
+  const want = target - g.revealed.size;
+  if (want > 0 && g.linkLoaded) {
+    for (let n = 0; n < want; n++) {
+      const i = pickReveal(g);
+      if (i == null) break;
+      L.revealed.push(i);
+      g.revealed.add(i);
+      g.cells[i].fixed = true;
+    }
+    saveLink();
+  }
+  for (const cell of g.cells) {
+    if (cell.black) continue;
+    const ws = wordsOf(cell);
+    cell.reveal = g.revealed.has(cell.i);
     cell.fixed = cell.reveal || cell.solved;
     cell.killed = !cell.reveal && ws.some(w => w.broken);   // slashed until the word is repaired
     cell.open = ws.some(w => w.unlocked);
     // Locked squares can be typed too: solving a clue you haven't unlocked is allowed (out of logic)
     cell.editable = !cell.fixed;
   }
+}
+
+// How many squares the Cross Letters received so far reveal in all. The apworld's
+// cross_letter_schedule tapers them (big first, 1 each at the end); older seeds share them evenly.
+// Items past the end of the schedule (extra filler) reveal 1 each.
+function crossLetterTarget(g) {
+  const sd = g.sd, n = countItems(ITEM_CROSS_LETTER), sch = sd.cross_letter_schedule;
+  let entries;
+  if (Array.isArray(sch) && sch.length) entries = n <= sch.length ? (n ? sch[n - 1] : 0) : sch[sch.length - 1] + n - sch.length;
+  else entries = Math.floor(n * sd.cross_letters_per_reward + 1e-9);
+  // The server's list can name a square twice (once per word): count squares, not entries
+  if (!g.crossOrder) {
+    const seen = new Set();
+    g.crossOrder = [];         // each square once, in the server's order
+    g.crossDistinct = [0];     // squares among the first k entries
+    for (const cl of sd.cross_letters) {
+      const w = g.words.get(clueKey(cl.clue_id.direction, cl.clue_id.number));
+      const i = w ? w.cells[cl.index] : null;
+      if (i != null && !seen.has(i)) { seen.add(i); g.crossOrder.push(i); }
+      g.crossDistinct.push(g.crossOrder.length);
+    }
+  }
+  return g.crossDistinct[Math.min(Math.max(entries, 0), sd.cross_letters.length)];
+}
+
+// The next square a Cross Letter reveals: the first in the server's order from the best group of
+// 1. empty or wrong letters that don't finish a word  2. letters already typed right or solved
+// 3. ones that finish a word  4. typed or solved ones that do  5-8. the same for symbol squares, always last.
+// Finishing a word sends its check, which can bring another Cross Letter: late in a solo seed that
+// chain used to solve a third of the puzzle at once. A reveal wasted on a solved square stops it.
+function pickReveal(g) {
+  const isSym = c => !/[\p{L}\p{N}]/u.test(c.sol);
+  const finishes = c => wordsOf(c).some(w => w.hasClue && !w.done &&
+    w.cells.every(j => j === c.i || isRight(g.cells[j])));
+  const rank = c => (isSym(c) ? 4 : 0) + (finishes(c) ? 2 : 0) + (c.solved || isRight(c) ? 1 : 0);
+  let best = null, bestRank = Infinity;
+  for (const i of g.crossOrder) {
+    if (g.revealed.has(i)) continue;
+    const r = rank(g.cells[i]);
+    if (r < bestRank) { best = i; bestRank = r; if (r === 0) break; }
+  }
+  return best;
 }
 
 // Send checks for every clue whose letters are all correct, locked or not
@@ -945,6 +1005,8 @@ function freshLink(sd) {
     gap: 0,               // ms until the next queued trap springs
     active: {},           // trap -> ms left
     pendingDeath: false,  // ran out of lives while offline: send it on reconnect
+    // revealed: squares Cross Letters filled, in order. Left out here so recompute() can tell a
+    // game saved before it existed and carry over what that game shows.
   };
 }
 

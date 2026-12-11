@@ -57,6 +57,18 @@ def parse_puz_for_rando(data: bytes) -> ParsedPuz:
 def get_perc(a, b):
     return (a * b + 99) // 100
 
+def taper_schedule(total: int, n: int) -> list[int]:
+    """
+    Letters revealed in all after each of n Cross Letters: a straight-line ramp from big down
+    to 1 per item that adds up to total. Flat when there's 1 letter per item or fewer.
+    """
+    if n <= 0:
+        return []
+    mean = total / n
+    first, last = (2 * mean - 1, 1) if mean > 1 and n > 1 else (mean, mean)
+    step = (last - first) / (n - 1) if n > 1 else 0
+    return [int(k * first + step * k * (k - 1) / 2 + 0.5) for k in range(1, n + 1)]
+
 class CrosswordWorld(World):
     """
     Solve a Crossword puzzle!
@@ -113,6 +125,19 @@ class CrosswordWorld(World):
         # Gimmick squares: a blank needs no reveal; symbols are the theme, so they come last
         letters = [cl for cl in self.parsed_crossword.cross_letters if cl.value != ' ']
         letters.sort(key=lambda cl: not cl.value.isalnum())
+        if options.cross_letter_taper.value:
+            # Crossed squares are listed once per word; keep one entry per square, so the
+            # last Cross Letters' single reveals always land on a new square
+            _, letter_list = parse_puz(data)
+            square_of = {loc: sq for sq, (_, locs) in enumerate(letter_list) for loc in locs}
+            seen = set()
+            unique = []
+            for cl in letters:
+                sq = square_of.get((cl.clue_id, cl.index), (cl.clue_id, cl.index))
+                if sq not in seen:
+                    seen.add(sq)
+                    unique.append(cl)
+            letters = unique
         self.parsed_crossword = dataclasses.replace(self.parsed_crossword, cross_letters=letters)
 
     def create_regions(self):        
@@ -213,6 +238,9 @@ class CrosswordWorld(World):
         slot_data = dataclasses.asdict(slot_dataclass, dict_factory=dictfactory)
         # Grid shape so web clients can draw the real puzzle (extra key, older clients ignore it)
         slot_data["grid"] = parse_grid_layout(self.puz_data)
+        # Letters revealed in all after each Cross Letter; clients without it use cross_letters_per_reward
+        if options.cross_letter_taper.value and cross_letters_per_reward:
+            slot_data["cross_letter_schedule"] = taper_schedule(n_cross_letter_unlocks, n_cross_letter_items)
         # DeathLink / TrapLink are run by the web client
         slot_data["death_link"] = bool(options.death_link.value)
         slot_data["death_link_lives"] = options.death_link_lives.value
