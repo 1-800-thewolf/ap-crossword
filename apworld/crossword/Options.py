@@ -99,7 +99,7 @@ class PuzzleSource(TextChoice):
     tny: The New Yorker (medium to hard; Mondays are the hardest)
     tnym: New Yorker Mini (5x5)
     grdq: Guardian Quick (13x13 British-style grid, straight clues, easy to medium)
-    nyt: New York Times, from puzzles you downloaded with your own subscription
+    nyt: New York Times, from puzzles you downloaded with your own subscription (the default)
     nytm: New York Times Mini (5x5), from your own downloads like nyt
     Any other text picks from the library subfolder with that name.
     """
@@ -112,7 +112,7 @@ class PuzzleSource(TextChoice):
     option_grdq = 5
     option_nyt = 6
     option_nytm = 7
-    default = 0
+    default = 6
 
 
 class PuzzleSize(Choice):
@@ -212,7 +212,7 @@ class TrapPercent(Range):
 class TrapWeights(OptionDict):
     """
     How often each trap shows up among your traps. 0 removes a trap; a trap you leave out counts as 0.
-    The default makes half your traps language traps and half the other four.
+    The default is 1 for each language trap and Blackout, and 2 for Scramble, Fog and Reverse.
     A trap set to 0 is also ignored when another game sends it to you over TrapLink.
     Examples:
       only Spanish:          trap_weights: {Spanish Trap: 1}
@@ -220,7 +220,8 @@ class TrapWeights(OptionDict):
     """
     display_name = "Trap Weights"
     valid_keys = TRAP_NAMES
-    default = {**{name: 1 for name in LANGUAGE_TRAPS}, **{name: 2 for name in EFFECT_TRAPS}}
+    default = {**{name: 1 for name in LANGUAGE_TRAPS},
+               **{name: 1 if name == "Blackout Trap" else 2 for name in EFFECT_TRAPS}}
 
     def __init__(self, value):
         bad = [f"{k}: {v}" for k, v in value.items() if not isinstance(v, int) or isinstance(v, bool) or v < 0]

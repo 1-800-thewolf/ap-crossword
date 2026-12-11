@@ -57,8 +57,8 @@ These are on only if your host turned them on in your YAML.
 - **Traps** each last one minute. The icons and seconds left show at the top.
   - **Language traps** (Spanish, German, French, Latin, Greek, Irish Gaelic, Portuguese, Italian): clues in that language. If the translator can't be reached, clues go backwards instead.
     - Only one language shows at a time. Another language trap waits in the queue and springs when the current one wears off.
-    - By default, half of your traps are language traps. The host can change the mix, or remove traps, with `trap_weights` in your YAML.
-  - **Blackout:** clues hidden.
+    - By default, 8 in 15 of your traps are language traps. The host can change the mix, or remove traps, with `trap_weights` in your YAML.
+  - **Blackout:** a third of all the clue letters across the puzzle turn to █, picked at random, so some clues lose most of theirs and others hardly any.
   - **Scramble:** keyboard keys swap places. On a computer the on-screen keyboard appears and physical letter keys stop typing, so you have to click the keys. Arrows and Backspace still work.
   - **Fog:** your typed letters blur.
   - **Reverse:** clues written backwards.
@@ -109,7 +109,7 @@ Set up everything else the usual way. The crossword only adds a YAML.
    name: Philip
    game: Crossword
    Crossword:
-     puzzle_source: any      # any, usa (easier), grdq (British), tny (medium-hard), beq (harder), tnym (minis), nyt / nytm (your NYT downloads), or a subfolder
+     puzzle_source: nyt      # nyt (default, your NYT downloads), any, usa (easier), grdq (British), tny (medium-hard), beq (harder), tnym (minis), nytm (NYT minis), or a subfolder
      puzzle_size: daily      # mini, daily (15x15), big (Sunday-size), or any; not needed for tnym/nytm
      gimmick: false          # true forces a puzzle with symbol or blank squares; there are only ~20 (all NYT), so pair it with puzzle_source: nyt
      death_link: false       # wrong answers cost lives; run out and you send a DeathLink
@@ -125,7 +125,7 @@ Set up everything else the usual way. The crossword only adds a YAML.
        Gaelic Trap: 1
        Portuguese Trap: 1
        Italian Trap: 1
-       Blackout Trap: 2
+       Blackout Trap: 1
        Scramble Trap: 2
        Fog Trap: 2
        Reverse Trap: 2

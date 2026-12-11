@@ -298,7 +298,7 @@ const isTypable = k => /^[A-Z0-9]$/.test(k) || (k.length === 1 && SYMBOLS.includ
 // Language traps (lang = translator code) show one language at a time; the rest stack.
 const TRAPS = {
   spanish:    { id: 3,  name: 'Spanish Trap',    icon: '🇪🇸', desc: 'clues in Spanish', lang: 'es' },
-  blackout:   { id: 4,  name: 'Blackout Trap',   icon: '⬛', desc: 'clues hidden' },
+  blackout:   { id: 4,  name: 'Blackout Trap',   icon: '⬛', desc: 'a third of all clue letters hidden' },
   scramble:   { id: 5,  name: 'Scramble Trap',   icon: '🔀', desc: 'keyboard scrambled' },
   fog:        { id: 6,  name: 'Fog Trap',        icon: '🌫️', desc: 'your letters blurred' },
   reverse:    { id: 7,  name: 'Reverse Trap',    icon: '🔁', desc: 'clues backwards' },
@@ -1142,6 +1142,7 @@ function enqueueTrap(kind, live, quiet) {
 function fireTrap(kind) {
   const L = game.link;
   L.active[kind] = TRAP_MS;   // the same trap again starts its minute over
+  if (kind === 'blackout') L.blackoutSeed = (Math.random() * 2 ** 31) | 0;   // a fresh third of the letters
   toast(`🪤 ${TRAPS[kind].name}! ${TRAPS[kind].desc} for 1 minute`);
   saveLink();
   applyTraps();
@@ -1220,11 +1221,41 @@ function plainClue(text) {
 }
 function showClue(el, w) {
   const A = game.link.active, lang = activeLanguage();
-  if (A.blackout) { el.append(plainClue(w.text).replace(/\S/g, '█')); return; }
-  if (!lang && !A.reverse) { appendClue(el, w.text); return; }
+  if (!lang && !A.reverse && !A.blackout) { appendClue(el, w.text); return; }
   let t = lang ? (game.tr[TRAPS[lang].lang]?.[w.key] ?? '…') : plainClue(w.text);
+  if (A.blackout) t = blackOut(t, w, !lang);
   if (A.reverse) t = [...t].reverse().join('');
   el.append(t);
+}
+
+// Blackout hides a third of the letters across the whole puzzle, picked at random, so some clues
+// lose most of theirs and some hardly any. English clues get exactly a third; a translated clue
+// (a language trap at the same time) uses the same odds letter by letter.
+function seededRand(seed) {
+  return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+function blackoutMask() {
+  const g = game, seed = g.link.blackoutSeed ?? 1;
+  if (g.boMask?.seed === seed) return g.boMask.hidden;
+  const spots = [];
+  for (const w of g.words.values()) {
+    if (!w.text) continue;
+    [...plainClue(w.text)].forEach((ch, i) => { if (/\S/.test(ch)) spots.push(w.key + ':' + i); });
+  }
+  const rand = seededRand(seed);
+  for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
+  const hidden = new Set(spots.slice(0, Math.round(spots.length / 3)));
+  g.boMask = { seed, hidden };
+  return hidden;
+}
+function blackOut(text, w, english) {
+  const chars = [...text];
+  if (english) { const hidden = blackoutMask(); return chars.map((ch, i) => hidden.has(w.key + ':' + i) ? '█' : ch).join(''); }
+  let h = (game.link.blackoutSeed ?? 1) ^ 0x9E3779B9;
+  for (const c of w.key) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  const rand = seededRand(h);
+  return chars.map(ch => /\S/.test(ch) && rand() < 1 / 3 ? '█' : ch).join('');
 }
 
 // Language traps: clues go through a free translation service (MyMemory), the clue you're on first.
